@@ -1,0 +1,1728 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>算命学 RPG鑑定</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #06090f; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+
+// ── 基礎データ ─────────────────────────────────────────────
+const KAN     = ['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'];
+const SHI     = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+const KAN_EL  = ['木','木','火','火','土','土','金','金','水','水'];
+const SHI_EL  = ['水','土','木','木','土','火','火','土','金','金','土','水'];
+const KAN_YIN = [false,true,false,true,false,true,false,true,false,true];
+
+// 蔵干本元テーブル（算命学 朱学院式）
+// 蔵干テーブル（節入りからの日数で決まる レポート Section 3-2）
+function getZokan(shi, days) {
+  switch(shi) {
+    case 0:  return 9; // 子: always 癸
+    case 1:  return days<=9 ? 9 : days<=12 ? 7 : 5; // 丑: 癸→辛→己
+    case 2:  return days<=7 ? 4 : days<=14 ? 2 : 0; // 寅: 戊→丙→甲
+    case 3:  return 1; // 卯: always 乙
+    case 4:  return days<=9 ? 1 : days<=12 ? 9 : 4; // 辰: 乙→癸→戊
+    case 5:  return days<=5 ? 4 : days<=14 ? 6 : 2; // 巳: 戊→庚→丙
+    case 6:  return days<=19 ? 5 : 3; // 午: 己→丁
+    case 7:  return days<=9 ? 3 : days<=19 ? 1 : 5; // 未: 丁→乙→己
+    case 8:  return days<=9 ? 4 : days<=18 ? 8 : 6; // 申: 戊→壬→庚
+    case 9:  return 7; // 酉: always 辛
+    case 10: return days<=9 ? 7 : days<=17 ? 3 : 4; // 戌: 辛→丁→戊
+    case 11: return days<=7 ? 0 : 8; // 亥: 甲→壬
+    default: return 9;
+  }
+}
+
+// 月節入りからの日数（年支・月支・日支の蔵干計算に共通で使用）
+function daysFromSetsu(year, month, day) {
+  const sn = getSetsuNum(month, day, year);
+  let sm, sd, sy;
+  if (sn === 0) {
+    // 小寒前（1月初旬）→ 前年の大雪(idx=10, Dec)からの日数
+    sm = 12;
+    sd = getSetsuDay(year - 1, 10);
+    sy = year - 1;
+  } else {
+    sm = SETSU_MONTHS[sn - 1];
+    sd = getSetsuDay(year, sn - 1);
+    sy = (sn === 12 && month === 1) ? year - 1 : year;
+  }
+  return Math.max(0, Math.round((new Date(year, month-1, day) - new Date(sy, sm-1, sd)) / 86400000));
+}
+
+// 十大主星ルックアップ（レポート Section 4-2）
+const TEN_STAR = [
+  ['貫索星',[0,1,2,3,4,5,6,7,8,9]],
+  ['石門星',[1,0,3,2,5,4,7,6,9,8]],
+  ['鳳閣星',[2,3,4,5,6,7,8,9,0,1]],
+  ['調舒星',[3,2,5,4,7,6,9,8,1,0]],
+  ['禄存星',[4,5,6,7,8,9,0,1,2,3]],
+  ['司禄星',[5,4,7,6,9,8,1,0,3,2]],
+  ['車騎星',[6,7,8,9,0,1,2,3,4,5]],
+  ['牽牛星',[7,6,9,8,1,0,3,2,5,4]],
+  ['龍高星',[8,9,0,1,2,3,4,5,6,7]],
+  ['玉堂星',[9,8,1,0,3,2,5,4,7,6]],
+];
+
+// 十二大従星ルックアップ（レポート Section 5-2）
+const JUNI_STAR = [
+  ['天貴星',[11,6,2,9,2,9,5,0,8,3]],
+  ['天恍星',[0,5,3,8,3,8,6,11,9,2]],
+  ['天南星',[1,4,4,7,4,7,7,10,10,1]],
+  ['天禄星',[2,3,5,6,5,6,8,9,11,0]],
+  ['天将星',[3,2,6,5,6,5,9,8,0,11]],
+  ['天堂星',[4,1,7,4,7,4,10,7,1,10]],
+  ['天胡星',[5,0,8,3,8,3,11,6,2,9]],
+  ['天極星',[6,11,9,2,9,2,0,5,3,8]],
+  ['天庫星',[7,10,10,1,10,1,1,4,4,7]],
+  ['天馳星',[8,9,11,0,11,0,2,3,5,6]],
+  ['天報星',[9,8,0,11,0,11,3,2,6,5]],
+  ['天印星',[10,7,1,10,1,10,4,1,7,4]],
+];
+
+// 干合テーブル
+const KANGO = [5,6,7,8,9,0,1,2,3,4];
+
+// 天中殺グループ（日干支インデックス / 10 で決まる）
+const TCS_GROUPS = ['戌亥','申酉','午未','辰巳','寅卯','子丑'];
+const TCS_DATA = {
+  '戌亥':{ emoji:'⭐', color:'#cc44ff', tagline:'神域に近い特殊スキルを宿す魂。現実を超えた場所で力を発揮する。' },
+  '申酉':{ emoji:'🌀', color:'#44aaff', tagline:'制約を超える自由への渇望を持つ魂。独自の道が天命への近道。' },
+  '午未':{ emoji:'🎭', color:'#ff6644', tagline:'感情と直感に生きる芸術の魂。感情を解放するとき奇跡が起きる。' },
+  '辰巳':{ emoji:'🔄', color:'#ffd94a', tagline:'変革と創造の革命家の魂。現状を壊すことが使命への道。' },
+  '寅卯':{ emoji:'🐯', color:'#44ff88', tagline:'強烈な個性と独立心の孤高の魂。一度動き出すと誰も止められない。' },
+  '子丑':{ emoji:'🔮', color:'#aaccff', tagline:'未来を先読みする洞察の魂。目に見えない流れを感じ取る力。' },
+};
+
+// 十二大従星データ（RPG世界観版）
+const JUNI_DATA = {
+  '天貴星':{ emoji:'👼', type:'守護バフ', rarity:'SR', color:'#aaccff',
+    skillName:'【神護の揺籠】',
+    tagline:'守られながら力を宿す者よ、その純粋さが最強の盾となる',
+    effect:'周囲からの攻撃意欲を自動的に削ぐ「無垢のオーラ」が常時発動。守護者が集まり、思わぬ加護を受け続ける。',
+    passive:'ピンチのとき、必ず誰かが助けに来る',
+    advice:'今は守られることを素直に受け入れる時期。無理に戦わず、信頼できる人に頼ることで道が開ける。',
+    aiHint:'守護のフェーズにある転生者に、今最も大切なことを一言で告げよ。',
+  },
+  '天恍星':{ emoji:'🌱', type:'成長バフ', rarity:'SR', color:'#44ff88',
+    skillName:'【千里吸収陣】',
+    tagline:'学ぶほどに強くなる者よ、この時期の経験は全て糧となる',
+    effect:'あらゆる経験値が通常の2倍になる「超吸収モード」が発動。失敗も成功も等しく力に変換される時期。',
+    passive:'この時期に出会った師匠・仲間は生涯の財産になる',
+    advice:'今は何でも吸収できる特別な時期。新しい環境・人・知識に積極的に飛び込むほど後の力になる。',
+    aiHint:'超吸収フェーズにある転生者に、今何を学ぶべきかを一言で告げよ。',
+  },
+  '天南星':{ emoji:'☠️', type:'極限バフ', rarity:'SSR', color:'#ff4466',
+    skillName:'【奈落の底力】',
+    tagline:'最も辛い時期に、最も深い力が目覚める',
+    effect:'苦難・逆境に追い込まれるほど隠された能力が解放される。通常ではアクセスできない「底の力」を使えるようになる。',
+    passive:'絶望を経験した数だけ、後の回復力が増す',
+    advice:'今は試練の時期だが、これを乗り越えた者だけが持てる力がある。踏ん張ることが最大の行動。',
+    aiHint:'極限の試練フェーズにある転生者に、折れずに進む力を与える一言を告げよ。',
+  },
+  '天禄星':{ emoji:'🌟', type:'開花バフ', rarity:'SSR', color:'#ffd94a',
+    skillName:'【天才開花の刻】',
+    tagline:'才能が世界に認められる黄金の時期が来た',
+    effect:'潜在していた才能が一気に表面に出てくる「開花バースト」が発動。この時期の行動が後の人生の礎となる。',
+    passive:'努力が評価・報酬として返ってくる確率が大幅上昇',
+    advice:'今こそ本来の才能を表に出す絶好の時期。自分をアピールすることを恐れず、チャンスを掴みにいけ。',
+    aiHint:'才能開花フェーズにある転生者に、今すぐ行動すべき理由を一言で告げよ。',
+  },
+  '天将星':{ emoji:'👑', type:'全盛バフ', rarity:'UR', color:'#ff8844',
+    skillName:'【覇者の頂点期】',
+    tagline:'全ての力が頂点に達した。この瞬間、そなたは無敵だ',
+    effect:'全ステータスが最大値に固定される「全盛固定モード」が発動。やりたいことが全てできる人生最強の時期。',
+    passive:'この時期に下した決断は、後の世代まで影響を与え続ける',
+    advice:'今は人生で最も力が充実している頂点の時期。大きな決断・挑戦は今が最適。この時期を全力で生きよ。',
+    aiHint:'人生の全盛期にある転生者に、この頂点をどう使うべきかを一言で告げよ。',
+  },
+  '天堂星':{ emoji:'🏛️', type:'熟成バフ', rarity:'SSR', color:'#cc44ff',
+    skillName:'【叡智の蔵開き】',
+    tagline:'積み上げてきた全てが、深みある力へと昇華される',
+    effect:'過去の経験・知識・失敗が「叡智」に変換される。若い頃には使えなかった深みのあるスキルが解放される。',
+    passive:'後進を育てるほど自分のステータスも上昇する',
+    advice:'今は人生の深みと知恵が最も輝く時期。経験を伝え、次世代を育てることが最大の力の使い方になる。',
+    aiHint:'熟成の知恵フェーズにある転生者に、今の深みをどう活かすかを一言で告げよ。',
+  },
+  '天胡星':{ emoji:'🎭', type:'逆転バフ', rarity:'SSR', color:'#ff6644',
+    skillName:'【弱者の禁眼】',
+    tagline:'弱いからこそ見える真実がある。その眼こそが最強の武器',
+    effect:'弱体化状態のとき、通常では見えない「真実」が視える特殊スキルが発動。逆境が洞察力を極限まで高める。',
+    passive:'自分より強い相手の弱点が自動的に見えるようになる',
+    advice:'今は弱さの中に真実を見つける時期。焦らず内側に目を向けることで、他の誰も気づかない答えが見えてくる。',
+    aiHint:'逆境の洞察フェーズにある転生者に、弱さを強みに変える一言を告げよ。',
+  },
+  '天極星':{ emoji:'🌙', type:'転換バフ', rarity:'SSR', color:'#44aaff',
+    skillName:'【死中活の転生眼】',
+    tagline:'全てが終わった瞬間が、真の始まりだった',
+    effect:'完全な終わりを迎えた瞬間、「再生フェーズ」が自動発動。前の自分を超えた新たな力で蘇る。',
+    passive:'手放したものが後に何倍もの価値で返ってくる',
+    advice:'今は終わりと始まりが交差する転換期。執着を手放し、新しい自分に向けて一歩踏み出すことが鍵。',
+    aiHint:'大転換フェーズにある転生者に、手放すことの意味を一言で告げよ。',
+  },
+  '天庫星':{ emoji:'🏦', type:'解放バフ', rarity:'UR', color:'#88ffcc',
+    skillName:'【封印解除・蔵の扉】',
+    tagline:'長年封じられていた力が、今ついに解き放たれる',
+    effect:'過去に蓄積してきた経験・財・才能の封印が解除される。努力の複利が一気に現れる「大解放フェーズ」。',
+    passive:'この時期に手をつけたことは全て大きな実りをもたらす',
+    advice:'今は長年の積み重ねが一気に実る解放の時期。新たな挑戦を始めるなら今。蓄積が爆発的な力になる。',
+    aiHint:'大解放フェーズにある転生者に、今すぐ行動を起こすべき理由を一言で告げよ。',
+  },
+  '天馳星':{ emoji:'💨', type:'自由バフ', rarity:'SR', color:'#ffcc44',
+    skillName:'【疾風の逃走者】',
+    tagline:'縛られることを拒む魂よ、その疾さが道を切り開く',
+    effect:'あらゆる束縛・制約から自動的に解放される「自由化フィールド」が展開。動き続けることでステータスが上昇する。',
+    passive:'一か所に留まらず動き回るほど運気が上昇する',
+    advice:'今は自由に動き回ることが最大の武器。一か所に縛られず、直感の赴くままに行動することで運が開ける。',
+    aiHint:'疾風の自由フェーズにある転生者に、動き続けることの力を一言で告げよ。',
+  },
+  '天報星':{ emoji:'📡', type:'伝達バフ', rarity:'SR', color:'#44ffcc',
+    skillName:'【万民伝播の声】',
+    tagline:'そなたの言葉はこの時期、世界の果てまで届く',
+    effect:'発信・発言・表現の影響力が通常の5倍になる「伝播増幅」が発動。この時期に伝えたことが多くの人に響く。',
+    passive:'情報・縁・チャンスが自然と集まってくる磁力が発生',
+    advice:'今は発信・表現・伝えることに全力を注ぐべき時期。SNS、会話、創作、何でもいい。言葉が世界を動かす。',
+    aiHint:'伝達増幅フェーズにある転生者に、今こそ声を上げるべき理由を一言で告げよ。',
+  },
+  '天印星':{ emoji:'🛡️', type:'守護バフ', rarity:'SR', color:'#aaccff',
+    skillName:'【大地の守護印】',
+    tagline:'守ること、育てることが最大の戦略となる時期',
+    effect:'防御・保護・育成に関わる全ての行動の効果が倍増する「守護増幅モード」が発動。',
+    passive:'守った相手が後に強力な味方となって戻ってくる',
+    advice:'今は守り・育てることに専念する時期。攻めより守りが運を呼ぶ。大切な人や場所を丁寧に守ることが天命。',
+    aiHint:'守護育成フェーズにある転生者に、今守ることの大切さを一言で告げよ。',
+  },
+};
+
+// スキルデータ
+const SKILLS = {
+  貫索星:{ type:'🛡️防御', emoji:'🐺', skillName:'【孤城不落】',       tagline:'独りであるほど、そなたは城になる',             effect:'単独行動中、被ダメージ-40%＆状態異常無効。仲間が増えるほど効果減少。',                passive:'孤立・絶体絶命で防御力が天井突破',        cost:'依存を手放すこと',            warning:'誰かに頼った瞬間に解除' },
+  石門星:{ type:'💫バフ',  emoji:'🌐', skillName:'【無限連鎖の陣】',   tagline:'仲間の数だけ、そなたは世界を超える',             effect:'味方1人につき全員の攻撃力+8%（上限なし）。人脈が広いほど永遠に強くなる。',           passive:'パーティ全体の行動後に連鎖ボーナス発生',  cost:'信頼を与え続けること',        warning:'孤立状態で全効果消失' },
+  鳳閣星:{ type:'✨妨害',  emoji:'☀️', skillName:'【無邪気全域魅了】', tagline:'笑えば笑うほど、敵が味方になる',                 effect:'範囲内の全敵を魅了し2ターン行動不能。楽しんでいるほど成功率上昇。',                   passive:'好奇心フル状態で魔法射程と範囲が2倍',     cost:'ゼロ（無条件）',              warning:'深刻・焦り状態で威力激減' },
+  調舒星:{ type:'⚔️攻撃',  emoji:'🎯', skillName:'【逆境貫通撃】',     tagline:'傷の深さが、刃の鋭さになる',                     effect:'受けたダメージ総量に比例して攻撃力上昇。限界で全敵に防御無視の精神ダメージ。',           passive:'孤独・静寂・深夜で魔力+60%',             cost:'感情エネルギー全消費',        warning:'強がり・感情の抑圧で効果消失' },
+  禄存星:{ type:'💚回復',  emoji:'💚', skillName:'【返礼なき聖手】',   tagline:'与えれば与えるほど、運命が満たされる',             effect:'仲間へのサポート行動のたびに自身HP・MP回復。見返りを求めると即消滅。',                 passive:'誰かを助けるたびに財運・縁運ゲージ上昇',  cost:'見返り期待を完全に捨てること', warning:'損得勘定が発生した瞬間に消滅' },
+  司禄星:{ type:'🛡️防御',  emoji:'🏰', skillName:'【積層要塞化】',     tagline:'今日の一歩が、百年後の城壁になる',               effect:'継続行動で蓄積層が積み上がり、層の数だけ防御力上昇。閾値突破で全解放。',               passive:'継続日数に比例して全能力が複利成長',      cost:'継続と忍耐',                  warning:'中断・諦めで全スタックリセット' },
+  車騎星:{ type:'⚔️攻撃',  emoji:'⚡', skillName:'【先駆零秒斬】',     tagline:'考えた瞬間、もう遅い',                           effect:'行動決定から0.1秒以内の攻撃は威力3倍＋クリティカル確定。迷いで補正消失。',               passive:'常に先手を取り、初撃に追加倍率',          cost:'即断即決',                    warning:'躊躇・計画過多で補正消失' },
+  牽牛星:{ type:'🛡️防御',  emoji:'🦅', skillName:'【不壊の誇り鎧】',   tagline:'信念が揺るがぬかぎり、刃は届かない',             effect:'信念を守り続けている間、受けるダメージを信念値に比例して軽減。妥協で薄くなる。',           passive:'名誉・評判が上がるほど全ステータス上昇',  cost:'矜持の維持',                  warning:'妥協・媚び・自己裏切りで解除' },
+  龍高星:{ type:'⚔️攻撃',  emoji:'🐉', skillName:'【禁則解放領域】',   tagline:'ありえないを繰り返した者だけが、世界を書き換える', effect:'戦場の常識ルールを上書きし、既存戦術を全て無効化。独自発想の攻撃のみ有効。',               passive:'前例のない行動でボーナスダメージ',        cost:'常識・前例への執着を捨てること', warning:'模倣・前例踏襲で効果なし' },
+  玉堂星:{ type:'💫バフ',  emoji:'📖', skillName:'【叡智無限蓄積】',   tagline:'学んだ分だけ、天命が見えてくる',                 effect:'知識・学習量に比例して魔力が上昇し続ける。理論と実践の組み合わせで新スキル解放。',         passive:'学習・研究行動後24時間、知能系スキル2倍', cost:'探究心と謙虚さ',              warning:'慢心・学習停止で成長が完全停止' },
+};
+
+const COMBOS = [
+  { id:'sovereign', rarity:'UR',   stars:['貫索星','車騎星','牽牛星'], condition:null,        name:'【孤高無双の覇者】',  emoji:'👑', type:'⚔️🛡️複合', color:'#ff4466', tagline:'孤独を選び、最速で動き、信念を貫いた者だけが到達する頂点', effect:'単独・先制・信念の3条件が同時に満たされたとき、全ステータスが最大値に固定される。', lore:'「この三つの星が揃うとき、そなたは世界そのものになる」' },
+  { id:'beloved',   rarity:'UR',   stars:['石門星','禄存星','鳳閣星'], condition:null,        name:'【天下無敵の人望王】', emoji:'🌟', type:'💫✨複合', color:'#ffd94a', tagline:'愛し、与え、笑い続けた者に、世界は全てを差し出す',       effect:'パーティ全員のHPが毎ターン回復し続け、敵の敵意が自動的に消滅する。戦わずして勝利できる唯一のスキル。', lore:'「最も強い武器は、愛されることだ」' },
+  { id:'heretic',   rarity:'UR',   stars:['龍高星','調舒星','貫索星'], condition:null,        name:'【禁術の異端聖者】',  emoji:'🐉', type:'⚔️特殊',  color:'#cc44ff', tagline:'傷つき、孤独を抱え、常識を壊した者だけが持つ禁じられた力', effect:'通常ダメージ計算を無視する「存在侵食ダメージ」を発動。受けてきた苦しみと常識破りの行動数に比例する。', lore:'「そなたの傷は、すでに武器になっている」' },
+  { id:'strategist',rarity:'UR',   stars:['玉堂星','司禄星','牽牛星'], condition:null,        name:'【不滅の賢将】',      emoji:'⚜️', type:'💫🛡️複合', color:'#44aaff', tagline:'知を積み、礎を築き、誇りを持って立つ者は永遠に倒れない',  effect:'戦闘不能になるたびに全ステータスが上昇する。理論上、倒されるほど強くなる不滅の形態。', lore:'「賢者は敗北を経験値に変える。それが真の不滅だ」' },
+  { id:'loner',     rarity:'SSR',  stars:['貫索星','調舒星'],          condition:null,        name:'【孤高の刃】',        emoji:'🗡️', type:'⚔️🛡️複合', color:'#ff88aa', tagline:'孤独が、刃になる',                                         effect:'孤立状態で戦闘開始時、攻撃力と防御力が同時に+50%。傷を受けるほど堅く鋭くなる。', lore:'「一人で戦うことを選んだ者だけが、この力を知る」' },
+  { id:'love',      rarity:'SSR',  stars:['石門星','禄存星'],          condition:null,        name:'【愛の器】',          emoji:'💖', type:'💚💫複合', color:'#88ffcc', tagline:'繋がりと与えることが、最強の盾になる',                     effect:'仲間を助けるたびにバフが発生し、そのバフが仲間全員に伝播する連鎖回復システムが発動。', lore:'「与え続ける者だけが、無限に受け取ることができる」' },
+  { id:'scholar',   rarity:'SSR',  stars:['鳳閣星','玉堂星'],          condition:null,        name:'【無限探究者】',      emoji:'🔭', type:'💫✨複合', color:'#aaccff', tagline:'好奇心が知恵を呼び、知恵が世界を遊び場にする',             effect:'学習行動と自由行動を交互に行うと探究コンボが発生し、魔力と魅了確率が青天井で上昇する。', lore:'「学ぶことが楽しい者に、この世界に敵はいない」' },
+  { id:'swift',     rarity:'SSR',  stars:['車騎星','牽牛星'],          condition:null,        name:'【無双剣客】',        emoji:'⚡', type:'⚔️複合',  color:'#ffcc44', tagline:'誇りを持って、最速で斬る。それだけでいい',                effect:'先制攻撃時に誇り値を消費してダメージを倍増させる誇り斬りが使用可能になる。', lore:'「一番槍を放つ者に、名誉は自然と集まってくる」' },
+  { id:'pioneer',   rarity:'SSR',  stars:['龍高星','司禄星'],          condition:null,        name:'【異端の礎】',        emoji:'🏗️', type:'⚔️🛡️複合', color:'#ffaa44', tagline:'誰も歩いたことのない道を、毎日一歩ずつ積み上げる',         effect:'前例のない行動を継続するたびに蓄積層が通常の2倍速で積み上がる。', lore:'「異端であり続けることを積み上げた者の強さは本物だ」' },
+  { id:'destiny',   rarity:'伝説', stars:null, condition:'five_unique', name:'【天命完全解放】',    emoji:'🌌', type:'全属性',  color:'#ffffff', tagline:'五つの星が全て異なるとき、そなたの天命は完全に解き放たれる', effect:'全スキルが同時に発動可能になり、互いの制約・解除条件が消滅する。', lore:'「五行全てを宿す者よ。そなたこそがこの世界の主人公だ」' },
+  { id:'monster',   rarity:'伝説', stars:null, condition:'all_same',   name:'【一極特化の怪物】',  emoji:'💀', type:'超特化',  color:'#ff0000', tagline:'一つの星が全てを支配するとき、その力は神域に至る',          effect:'同一スキルの効果が5重に重複し、通常の500%の威力で発動する。ただし弱点属性への耐性はゼロになる。', lore:'「極めるということは、全てを捨てるということだ」' },
+];
+
+const KAN_DATA = {
+  甲:{ base:'戦士',    destiny:'蒼穹の覇樹将',   emoji:'🌲', elDesc:'天に向かって真っ直ぐ伸びる大木。誰も止められない突破力と圧倒的な存在感を持つ陽の木。', destinyDesc:'天地を貫く大樹の意志を宿し、前人未到の頂を目指す征服者。折れることなく伸び続けることが天命。' },
+  乙:{ base:'盗賊',    destiny:'百毒の蔓縛師',   emoji:'🌿', elDesc:'しなやかに絡みつく草花。柔軟に形を変えながら、気づいたときには相手を飲み込んでいる陰の木。', destinyDesc:'表舞台には立たず、糸を引くように世界を操る。その柔らかさこそが最も恐ろしい武器。' },
+  丙:{ base:'魔法使い', destiny:'天焔の業火将',  emoji:'🔥', elDesc:'天を照らす太陽。情熱と開放感で周囲を灼き尽くす、圧倒的な熱量を持つ陽の火。', destinyDesc:'全てを照らし、隠すものを許さない業火の将。その炎は闇を焼き、道を切り開く。' },
+  丁:{ base:'僧侶',    destiny:'冥燭の鎮魂師',   emoji:'🕯️', elDesc:'暗闇に灯る燭火。繊細で内側に秘めた熱を持ち、静かに人の心を照らす陰の火。', destinyDesc:'死者の魂さえ導く冥界の灯火。その炎は消えることなく、永遠に誰かを照らし続ける。' },
+  戊:{ base:'騎士',    destiny:'不動の天嶽神将', emoji:'⛰️', elDesc:'泰山のごとく動じない大山。全てを受け止める絶対的な安定と包容力を持つ陽の土。', destinyDesc:'天と地の間に不動で立つ神将。いかなる力も揺るがせず、全ての者の盾となる。' },
+  己:{ base:'賢者',    destiny:'地脈の封縛師',   emoji:'🌾', elDesc:'万物を育む豊かな田畑。細やかな気配りで縁の下から全てを支える陰の土。', destinyDesc:'大地の流れを掌握し、見えない力で世界を動かす。その真の強さを知る者はほとんどいない。' },
+  庚:{ base:'狂戦士',  destiny:'廃鉄の破砕神',   emoji:'⚙️', elDesc:'荒削りの鉱石。磨かれる前の原初の破壊衝動を秘めた、削られるほど輝く陽の金。', destinyDesc:'理性の枷を砕き、原始の破壊を解き放つ神。その力は制御不能であるがゆえに最強。' },
+  辛:{ base:'暗殺者',  destiny:'白刃の刹那師',   emoji:'💎', elDesc:'研ぎ澄まされた宝石。完璧主義と繊細な感性を持ち、一点の曇りも許さない陰の金。', destinyDesc:'完璧な一瞬のみに全存在を賭ける刹那の剣士。その刃は美しく、そして絶対に外れない。' },
+  壬:{ base:'召喚師',  destiny:'濁流の解放者',   emoji:'🌊', elDesc:'全てを飲み込む大河。形なき自由と底知れぬ深さで、あらゆる枠組みを超えていく陽の水。', destinyDesc:'抑え込まれたものを解き放ち、濁流となって世界を塗り替える。その力に逆らえる者はいない。' },
+  癸:{ base:'占い師',  destiny:'幽霧の預言師',   emoji:'🌫️', elDesc:'静かに降り注ぐ雨露。見えないものを感じ取る深い直感と、気づかぬうちに世界を変える陰の水。', destinyDesc:'霧の彼方に真実を視る異端の預言者。誰もたどり着けない未来を、すでに知っている。' },
+};
+
+const EL_S = {
+  木:{ color:'#44ff88', bg:'rgba(68,255,136,0.08)',  border:'rgba(68,255,136,0.35)',  aura:'翠嵐のオーラ', strong:'成長力・向上心・計画性・粘り強さ', zero:'計画性・向上心を意識的に鍛えることが開運の鍵' },
+  火:{ color:'#ff6644', bg:'rgba(255,102,68,0.08)',  border:'rgba(255,102,68,0.35)',  aura:'炎陽のオーラ', strong:'情熱・直感・表現力・カリスマ性',   zero:'情熱とモチベーションを維持する仕組みが開運の鍵' },
+  土:{ color:'#ffd94a', bg:'rgba(255,217,74,0.08)',  border:'rgba(255,217,74,0.35)',  aura:'大地のオーラ', strong:'安定感・忍耐力・信頼・包容力',     zero:'変化を恐れず一歩踏み出す勇気が開運の鍵' },
+  金:{ color:'#aaccff', bg:'rgba(170,204,255,0.08)', border:'rgba(170,204,255,0.35)', aura:'白煌のオーラ', strong:'決断力・意志力・完璧主義・清廉さ', zero:'柔軟な判断力と感情表現を磨くことが開運の鍵' },
+  水:{ color:'#44aaff', bg:'rgba(68,170,255,0.08)',  border:'rgba(68,170,255,0.35)',  aura:'玄流のオーラ', strong:'知恵・適応力・洞察力・直感',       zero:'直感を信じてすぐ動く習慣が開運の鍵' },
+};
+
+const RARITY_COLOR = { SR:'#aaccff', SSR:'#ffd94a', UR:'#ff6644', '伝説':'#ffffff' };
+const RARITY_GLOW  = { SR:'rgba(170,204,255,0.15)', SSR:'rgba(255,217,74,0.2)', UR:'rgba(255,102,68,0.25)', '伝説':'rgba(255,255,255,0.3)' };
+const C = {
+  bg:'#06090f', surface:'linear-gradient(135deg,rgba(10,18,40,0.97),rgba(7,11,22,0.99))',
+  border:'#1e3a6e', border2:'#1a2d4e', accent:'#4af0ff', gold:'#ffd94a',
+  purple:'#7b5cff', dim:'#5a7a9a', text:'#cce8ff', sub:'#aac0d8',
+};
+
+// ── 計算関数 ──────────────────────────────────────────────
+
+function getTenStar(dk, tk) {
+  if (tk === null || tk === undefined || tk < 0) return null;
+  for (const [name, map] of TEN_STAR) {
+    if (map[dk] === tk) return name;
+  }
+  return null;
+}
+
+function getJuniStar(dk, shi) {
+  for (const [name, map] of JUNI_STAR) {
+    if (map[dk] === shi) return name;
+  }
+  return null;
+}
+
+// 節入り日テーブル（1900〜2025年、精密版）
+// 12節気: 0=立春(Feb),1=啓蟄(Mar),2=清明(Apr),3=立夏(May),4=芒種(Jun),
+//          5=小暑(Jul),6=立秋(Aug),7=白露(Sep),8=寒露(Oct),9=立冬(Nov),
+//          10=大雪(Dec),11=小寒(Jan翌年)
+const SETSU_STR = "221223466554122223444342132333454342132334455442021223444332122223444342132233454342132334455442021223444332121223444342132233454342132334455342021223444332121223444342122233454342132334455342021223344332021223444332122233454342132334455342021223344332021223444332122233444342132334455342021223344332021223444332122223444342132334454342041445664332021223444332122223444342132334454342022223344332021223444332122223444342132233454342021223344331021223444332122223444342132233454342021223344331021223444332121223444342132233454342021223344231021223444332121223444342122233454342021223344231021223344332021223444332122233444342021223344231021223344332021223444332122223444342021223344231021223344332021223444332122223444342021223343231021223344332021223444332122223444342021223343231021223344332021223444332122223444342021122343231021223344331021223444332122223444342021122343231021223344231021223444332121223444342021122343231021223344231021223444332121223444342011122343231021223344231021223344332021223454332011122333231021223344231021223344332021223444332011112333231021223343231021223344332021223444332011112333231021223343231021223344332021223444332011112333231021222343231021223344331021223444332121223444333122223444342132333454342132334455442021223444332122223444342132233454342132334455442021223444332121223444342132233454342132334455342021223444332121223444342122233454342132334455342021223344332021233444332122233454342132334455343021223454332021223444332122233444342132334455342021223344332021223444332";
+// SETSU_MONTHS[term] = 月（11=小寒は翌年1月扱い）
+const SETSU_MONTHS = [2,3,4,5,6,7,8,9,10,11,12,1];
+const SETSU_SHI    = [2,3,4,5,6,7,8,9,10,11,0,1]; // 月支
+
+function getSetsuDay(year, termIdx) {
+  const yi = Math.max(0, Math.min(125, year - 1900));
+  return SETSU_STR.charCodeAt(yi * 12 + termIdx) - 48 + 3;
+}
+
+// 生年月日から「現在の節月番号（1〜12）」を返す
+// 0=まだ最初の節入り前（小寒前）
+function getSetsuNum(month, day, year) {
+  let num = 0;
+  for (let i = 0; i < 12; i++) {
+    const sm = SETSU_MONTHS[i];
+    const sd = getSetsuDay(year, i);
+    // 小寒(i=11)は翌年1月
+    const after = (i === 11)
+      ? (month === 1 && day >= sd)
+      : (month > sm || (month === sm && day >= sd));
+    if (after) num = i + 1;
+  }
+  return num;
+}
+
+function getSetsuDate(year, sn) {
+  if (sn < 1 || sn > 12) return null;
+  const m = SETSU_MONTHS[sn - 1];
+  const d = getSetsuDay(year, sn - 1);
+  const y = (sn === 12) ? year + 1 : year;
+  return new Date(y, m - 1, d);
+}
+
+// 立春前は前年扱い（節入りテーブルで正確に判定）
+function effectiveYear(y, m, d) {
+  const risshunDay = getSetsuDay(y, 0); // 立春(idx=0)の日
+  if (m < 2 || (m === 2 && d < risshunDay)) return y - 1;
+  return y;
+}
+
+function yearPillar(y, m, d) {
+  const ey = effectiveYear(y, m, d);
+  return { k: ((ey-4)%10+10)%10, s: ((ey-4)%12+12)%12 };
+}
+
+function monthPillar(y, m, d) {
+  const ey   = effectiveYear(y, m, d);
+  let sn     = getSetsuNum(m, d, y);
+  const yk   = ((ey-4)%10+10)%10;
+  const base = [2,4,6,8,0][yk%5];
+  // 小寒前（1月1〜5日など）は子月（sn=11）扱い
+  if (sn === 0) return { k: (base+10)%10, s: 0 }; // 子月
+  return { k: (base+sn-1)%10, s: SETSU_SHI[sn-1] };
+}
+
+// ── FIX 1: 日柱は +10 のオフセットで朱学院式と一致 ────────
+function dayPillar(y, m, d) {
+  const diff = Math.round((new Date(y,m-1,d) - new Date(1900,0,1)) / 86400000) + 10;
+  return { k: ((diff%10)+10)%10, s: ((diff%12)+12)%12 };
+}
+
+function pillarToIdx(p) {
+  for (let i = 0; i < 60; i++) {
+    if (i%10 === p.k && i%12 === p.s) return i;
+  }
+  return 0;
+}
+
+function countEl(ps) {
+  const c = {木:0,火:0,土:0,金:0,水:0};
+  for (const p of ps) { c[KAN_EL[p.k]]++; c[SHI_EL[p.s]]++; }
+  return c;
+}
+
+// 人体星図（5星 + 伴星）
+function calcJintai(yp, mp, dp, year, month, day) {
+  const dk = dp.k;
+  const d  = daysFromSetsu(year, month, day); // 月節入りからの日数
+  return {
+    head:      getTenStar(dk, yp.k),                 // 頭: 年干
+    belly:     getTenStar(dk, mp.k),                 // 腹: 月干
+    leftHand:  getTenStar(dk, getZokan(yp.s, d)),   // 左手: 年支蔵干（日数ベース）
+    chest:     getTenStar(dk, getZokan(mp.s, d)),   // 胸: 月支蔵干（日数ベース）
+    rightHand: getTenStar(dk, getZokan(dp.s, d)),   // 右手: 日支蔵干（日数ベース）
+    bansei:    getTenStar(dk, KANGO[yp.k]),          // 伴星: 年干干合
+  };
+}
+
+// ── FIX 2: 中年期=日支, 晩年期=月支（朱学院式）───────────
+function calcJuniStars(dp, yp, mp) {
+  const dk = dp.k;
+  return {
+    leftShoulder: getJuniStar(dk, yp.s),  // 左肩(初年期): 年支
+    rightFoot:    getJuniStar(dk, dp.s),  // 右足(中年期): 日支 ← FIX
+    leftFoot:     getJuniStar(dk, mp.s),  // 左足(晩年期): 月支 ← FIX
+  };
+}
+
+function getTCS(dayKanshiIdx) {
+  return TCS_GROUPS[Math.floor(dayKanshiIdx / 10)];
+}
+
+
+// 現在のフェーズを判定（2026年基準）
+function getCurrentPhase(birthYear) {
+  const age = 2026 - birthYear;
+  if (age < 30)  return 'leftShoulder'; // 初年期
+  if (age < 60)  return 'rightFoot';    // 中年期
+  return 'leftFoot';                    // 晩年期
+}
+
+// ══════════════════════════════════════════════════════════
+// 相性診断システム
+// ══════════════════════════════════════════════════════════
+
+// 支合テーブル（子丑・寅亥・卯戌・辰酉・巳申・午未）
+const SHIGO = [[0,1],[2,11],[3,10],[4,9],[5,8],[6,7]];
+
+// 相性タイプ判定
+function calcCompat(dp1, dp2, yp1, yp2, jintai1, jintai2, tcs1, tcs2) {
+  const EL = ['木','木','火','火','土','土','金','金','水','水'];
+  const SEISO  = {木:'火',火:'土',土:'金',金:'水',水:'木'}; // 相生（生じる）
+  const SEIKO  = {木:'土',火:'金',土:'水',金:'木',水:'火'}; // 相剋（剋す）
+  const el1 = EL[dp1.k], el2 = EL[dp2.k];
+
+  // ── 1. 五行相性（シンプル版）──────────────────────────
+  let elRelation, elScore, elDesc, elType;
+  if (el1 === el2) {
+    elRelation = '比和'; elScore = 70;
+    elType = '同質共鳴型';
+    elDesc = '同じ五行の魂を持つ者同士。価値観・行動パターンが似ており、お互いの気持ちが自然と理解できる。ぶつかることもあるが、深い共感で結ばれる。';
+  } else if (SEISO[el1] === el2) {
+    elRelation = '相生（生じる）'; elScore = 90;
+    elType = '相生・育成型';
+    elDesc = `${el1}は${el2}を生じさせる関係。一方が力を与え、もう一方が受け取り成長する。互いに高め合う最も発展的な組み合わせ。`;
+  } else if (SEISO[el2] === el1) {
+    elRelation = '相生（受ける）'; elScore = 85;
+    elType = '相生・受容型';
+    elDesc = `${el2}は${el1}を生じさせる関係。受け取る側が感謝し、与える側がやりがいを感じる。深い信頼関係が生まれやすい。`;
+  } else if (SEIKO[el1] === el2) {
+    elRelation = '相剋（剋す）'; elScore = 55;
+    elType = '相剋・刺激型';
+    elDesc = `${el1}は${el2}を剋す関係。強い刺激と緊張感を生み出す組み合わせ。ぶつかりながらも互いを鍛え合う、戦友のような関係。`;
+  } else {
+    elRelation = '相剋（剋される）'; elScore = 55;
+    elType = '相剋・被刺激型';
+    elDesc = `${el2}は${el1}を剋す関係。一方が挑戦し、もう一方が受け流す。違いを受け入れることで独自の化学反応が生まれる。`;
+  }
+
+  // ── 2. 干合チェック ──────────────────────────────────
+  const KANGO = [5,6,7,8,9,0,1,2,3,4];
+  const hasDryKango  = KANGO[dp1.k] === dp2.k; // 日干同士
+  const hasYearKango = KANGO[yp1.k] === yp2.k; // 年干同士
+  const kangoScore   = hasDryKango ? 20 : hasYearKango ? 10 : 0;
+  const kangoDesc    = hasDryKango
+    ? '日干が干合：魂レベルで引き合う運命的な関係。一緒にいると自然と力が湧いてくる。'
+    : hasYearKango
+    ? '年干が干合：先祖・社会的な縁で結ばれた関係。出会うべくして出会った縁。'
+    : null;
+
+  // ── 3. 支合チェック ──────────────────────────────────
+  const checkShigo = (s1, s2) => SHIGO.some(([a,b]) => (a===s1&&b===s2)||(a===s2&&b===s1));
+  const hasDayShigo  = checkShigo(dp1.s, dp2.s);
+  const hasYearShigo = checkShigo(yp1.s, yp2.s);
+  const shigoScore   = hasDayShigo ? 15 : hasYearShigo ? 8 : 0;
+  const shigoDesc    = hasDayShigo
+    ? '日支が支合：日常のリズムが自然と合う。一緒にいて楽で、無理のない関係。'
+    : hasYearShigo
+    ? '年支が支合：生きてきた環境・背景に共鳴がある。話が合いやすい。'
+    : null;
+
+  // ── 4. 中心星の相性 ──────────────────────────────────
+  const c1 = jintai1.chest, c2 = jintai2.chest;
+  const STAR_TYPE = {
+    貫索星:'防御', 石門星:'バフ', 鳳閣星:'妨害', 調舒星:'攻撃',
+    禄存星:'回復', 司禄星:'防御', 車騎星:'攻撃', 牽牛星:'防御',
+    龍高星:'攻撃', 玉堂星:'バフ'
+  };
+  const t1 = STAR_TYPE[c1], t2 = STAR_TYPE[c2];
+  let starScore = 0, starDesc = '', fusionName = '';
+  if (c1 === c2) {
+    starScore = 20;
+    starDesc = `同じ中心星【${c1}】を持つ者同士。本質的な価値観が完全に一致。共鳴することで通常の2倍の力を発揮する。`;
+    fusionName = `【双${c1 ? c1.replace('星','') : ''}：完全共鳴】`;
+  } else if (t1 === '攻撃' && t2 === '防御' || t1 === '防御' && t2 === '攻撃') {
+    starScore = 18;
+    starDesc = `攻撃と防御の完璧な補完関係。一方が攻め、一方が守る。2人で一つの完全体になれる。`;
+    fusionName = `【${c1 ? c1.replace('星','') : ''}×${c2 ? c2.replace('星','') : ''}：攻守無敵陣】`;
+  } else if (t1 === '回復' && (t2 === '攻撃'||t2 === '防御') || t2 === '回復' && (t1 === '攻撃'||t1 === '防御')) {
+    starScore = 16;
+    starDesc = `戦う者と癒す者の黄金の組み合わせ。一方が傷ついても、もう一方が必ず回復させる。`;
+    fusionName = `【${c1 ? c1.replace('星','') : ''}×${c2 ? c2.replace('星','') : ''}：不死身の絆】`;
+  } else if (t1 === 'バフ' || t2 === 'バフ') {
+    starScore = 15;
+    starDesc = `一方がもう一方を強化する増幅の関係。2人でいると、どちらかが本来の力以上の働きをする。`;
+    fusionName = `【${c1 ? c1.replace('星','') : ''}×${c2 ? c2.replace('星','') : ''}：相互増幅】`;
+  } else {
+    starScore = 10;
+    starDesc = `独自の組み合わせ。一見不思議な組み合わせだが、予想外の化学反応を生み出す可能性を秘めている。`;
+    fusionName = `【${c1 ? c1.replace('星','') : ''}×${c2 ? c2.replace('星','') : ''}：異質融合】`;
+  }
+
+  // ── 5. 天中殺の相性 ──────────────────────────────────
+  let tcsScore = 0, tcsDesc = '';
+  if (tcs1 === tcs2) {
+    tcsScore = 10;
+    tcsDesc = '同じ天中殺：人生の「空白期」が同じタイミングで来る。困難な時期を共に乗り越えられる戦友。';
+  } else {
+    tcsScore = 8;
+    tcsDesc = '異なる天中殺：一方が空白期のとき、もう一方が充実期。互いの弱い時期をカバーし合える補完関係。';
+  }
+
+  // ── 総合スコア ────────────────────────────────────────
+  const total = Math.min(100, elScore + kangoScore + shigoScore + starScore + tcsScore);
+
+  // ── 相性ランク ────────────────────────────────────────
+  let rank, rankColor, rankLabel;
+  if (total >= 90) { rank='SSS'; rankColor='#ffd94a'; rankLabel='運命の絆'; }
+  else if (total >= 80) { rank='SS';  rankColor='#ff6644'; rankLabel='天命の組み合わせ'; }
+  else if (total >= 70) { rank='S';   rankColor='#cc44ff'; rankLabel='強力な相性'; }
+  else if (total >= 60) { rank='A';   rankColor='#44aaff'; rankLabel='良好な相性'; }
+  else if (total >= 50) { rank='B';   rankColor='#44ff88'; rankLabel='標準的な相性'; }
+  else                  { rank='C';   rankColor='#aaccff'; rankLabel='個性的な組み合わせ'; }
+
+  return {
+    total, rank, rankColor, rankLabel,
+    elRelation, elScore, elType, elDesc,
+    kangoScore, kangoDesc,
+    shigoScore, shigoDesc,
+    starScore, starDesc, fusionName,
+    tcsScore, tcsDesc,
+    hasDryKango, hasYearKango, hasDayShigo, hasYearShigo,
+  };
+}
+
+// 立運計算（レポート式: 3日=1年, 1日=4ヶ月）
+function calcDaiun(yp, mp, gender, year, month, day) {
+  const isYo    = [0,2,4,6,8].includes(yp.k);
+  const isJunko = (isYo && gender === 'male') || (!isYo && gender === 'female');
+
+  const birthDate = new Date(year, month-1, day);
+  const sn = getSetsuNum(month, day, year);
+  let days;
+
+  if (isJunko) {
+    // 次の節入り日を求める
+    let nextSn, nextYear;
+    if (sn === 0) {
+      nextSn = 12; nextYear = year; // 小寒前→次節=小寒(同年)
+    } else if (sn === 12) {
+      nextSn = 1; nextYear = year + 1; // 小寒月→次節=立春(翌年)
+    } else {
+      nextSn = sn + 1; nextYear = year;
+    }
+    const nextDate = getSetsuDate(nextYear, nextSn) || new Date(year+1, 1, 4);
+    days = Math.max(0, Math.round((nextDate - birthDate) / 86400000));
+  } else {
+    // 現在の節月の開始日
+    let sm, sd, sy;
+    if (sn === 0) {
+      // 小寒前→前年の大雪(idx=10, Dec)
+      sm = 12; sd = getSetsuDay(year-1, 10); sy = year-1;
+    } else {
+      const snIdx = sn - 1;
+      sm = SETSU_MONTHS[snIdx];
+      sd = getSetsuDay(year, snIdx);
+      sy = (sn === 12 && month === 1) ? year - 1 : year;
+    }
+    const curDate = new Date(sy, sm-1, sd);
+    days = Math.max(0, Math.round((birthDate - curDate) / 86400000));
+  }
+
+  // 3日=1年, 1日=4ヶ月
+  const ritsuunYears  = Math.floor(days / 3);
+  const ritsuunMonths = (days % 3) * 4;
+  // 0歳0ヶ月の場合は1歳とする
+  const ritsuun = (ritsuunYears === 0 && ritsuunMonths === 0) ? 1 : ritsuunYears;
+  const ritsuunM = (ritsuunYears === 0 && ritsuunMonths === 0) ? 0 : ritsuunMonths;
+
+  const mpIdx = pillarToIdx(mp);
+  const daiun = [];
+  for (let i = 0; i < 9; i++) {
+    const idx = isJunko ? (mpIdx+1+i)%60 : ((mpIdx-1-i)+600)%60;
+    daiun.push({ age: ritsuun + i*10, k: idx%10, s: idx%12 });
+  }
+  return { isJunko, ritsuun, ritsuunMonths: ritsuunM, daiun };
+}
+
+
+// ── 伴星コンボ定義 ─────────────────────────────────────────
+const BANSEI_COMBOS = {
+  same: {
+    rarity:'UR', name:'【純血覚醒：祖霊同調】', emoji:'🌟',
+    color:'#ffd94a',
+    tagline:'伴星と中心星が同じとき、祖霊の力が完全に目覚める',
+    effect:'先天スキルと中心スキルが完全共鳴し、両方の効果が200%に増幅される。ご先祖様の意志とそなたの魂が完全に一致した証。',
+    lore:'「血脈を超えて、今ここで完全に目覚める」',
+  },
+  overlap: {
+    rarity:'SSR', name:'【祖霊の加護】', emoji:'👻',
+    color:'#aaccff',
+    tagline:'祖霊の星がそなたの命式に宿るとき、見えない力が守護する',
+    effect:'先天スキルが命式五星のいずれかと共鳴し、該当スキルの発動コストがゼロになる。ご先祖様が道を切り開いてくれている。',
+    lore:'「そなたの中に、先人たちの歩みが刻まれている」',
+  },
+  unique: {
+    rarity:'SR', name:'【孤高の血脈】', emoji:'🦅',
+    color:'#aaccff',
+    tagline:'先祖とは違う道を歩む者よ、その独自性こそが個の強さになる',
+    effect:'先天スキルが命式五星と異なる独立した才能として機能する。他のスキルに依存せず単独で安定した効果を発揮し続ける。',
+    lore:'「違うからこそ、そなただけの道がある」',
+  },
+};
+
+function getBanseiCombo(bansei, chest, uniqueStars) {
+  if (!bansei) return null;
+  if (bansei === chest) return { ...BANSEI_COMBOS.same, bansei, chest };
+  if (uniqueStars.includes(bansei)) return { ...BANSEI_COMBOS.overlap, bansei, chest };
+  return { ...BANSEI_COMBOS.unique, bansei, chest };
+}
+
+function detectCombos(jintai) {
+  const five   = { head: jintai.head, belly: jintai.belly, chest: jintai.chest, leftHand: jintai.leftHand, rightHand: jintai.rightHand };
+  const vals   = Object.values(five).filter(Boolean);
+  const unique = [...new Set(vals)];
+  const matched = [];
+  if (unique.length === 5) matched.push(COMBOS.find(c => c.condition === 'five_unique'));
+  if (unique.length === 1) matched.push(COMBOS.find(c => c.condition === 'all_same'));
+  for (const c of COMBOS) {
+    if (!c.stars) continue;
+    if (c.stars.every(s => unique.includes(s))) matched.push(c);
+  }
+  const order = {'伝説':0,'UR':1,'SSR':2,'SR':3};
+  return matched.filter(Boolean).sort((a,b) => (order[a.rarity]||9)-(order[b.rarity]||9));
+}
+
+
+// ── 重なりシステム ─────────────────────────────────────────
+const STACK_DATA = {
+  2: {
+    rarity: 'SSR',
+    suffix: '：二重共鳴',
+    badge:  '二重共鳴',
+    color:  '#ffd94a',
+    boost:  '+50%',
+    tagline: '同じ星が二つ宿るとき、その力は倍となって目覚める',
+    effectPrefix: '【二重共鳴】同一スキルが2ポジションで共鳴し、効果が1.5倍に増幅される。',
+  },
+  3: {
+    rarity: 'UR',
+    suffix: '：三重覚醒',
+    badge:  '三重覚醒',
+    color:  '#ff6644',
+    boost:  '+100%',
+    tagline: '三つの星が叫ぶとき、覚醒は避けられない運命となる',
+    effectPrefix: '【三重覚醒】同一スキルが3ポジションで共鳴し、効果が2倍に増幅。発動コストがゼロになる。',
+  },
+  4: {
+    rarity: 'UR',
+    suffix: '：四重極限',
+    badge:  '四重極限',
+    color:  '#cc44ff',
+    boost:  '+200%',
+    tagline: '四重の共鳴は、もはや人の域を超えている',
+    effectPrefix: '【四重極限】同一スキルが4ポジションで共鳴し、効果が3倍に増幅。全ての制約・解除条件が消滅する。',
+  },
+};
+
+function calcStackedSkills(fiveStarValues) {
+  // 各星の出現数をカウント
+  const counts = {};
+  for (const star of fiveStarValues) {
+    if (!star) continue;
+    counts[star] = (counts[star] || 0) + 1;
+  }
+  // 2以上の星だけ抽出
+  const stacked = [];
+  for (const [star, cnt] of Object.entries(counts)) {
+    if (cnt >= 2 && cnt <= 4) {
+      const sd = STACK_DATA[cnt];
+      const base = SKILLS[star];
+      if (!base) continue;
+      stacked.push({
+        star,
+        count: cnt,
+        rarity: sd.rarity,
+        name: base.skillName.replace('】', `${sd.suffix}】`),
+        badge: sd.badge,
+        color: sd.color,
+        boost: sd.boost,
+        tagline: sd.tagline,
+        effect: sd.effectPrefix + ' ' + base.effect,
+        emoji: base.emoji,
+        type: base.type,
+      });
+    }
+  }
+  return stacked;
+}
+
+// ── UIコンポーネント ──────────────────────────────────────
+
+function Win({ title, children }) {
+  return (
+    <div style={{ border:`1px solid ${C.border}`, background:C.surface, marginBottom:16, boxShadow:'0 0 24px rgba(45,92,168,0.18)' }}>
+      <div style={{ background:'linear-gradient(90deg,rgba(45,92,168,0.5),rgba(45,92,168,0.15),transparent)', borderBottom:`1px solid ${C.border}`, padding:'7px 14px', fontSize:fs(10), color:C.accent, letterSpacing:'0.3em', display:'flex', alignItems:'center', gap:8 }}>
+        <span style={{ color:C.gold, fontSize:fs(8) }}>▶</span>{title}
+      </div>
+      <div style={{ padding:'18px 16px 22px' }}>{children}</div>
+    </div>
+  );
+}
+
+function SecLabel({ children }) {
+  return (
+    <div style={{ fontSize:fs(10), color:C.dim, letterSpacing:'0.3em', margin:'16px 0 10px', display:'flex', alignItems:'center', gap:8 }}>
+      <span style={{ color:C.accent }}>◆</span>{children}
+    </div>
+  );
+}
+
+function RarityBadge({ rarity }) {
+  const color = RARITY_COLOR[rarity] || '#aaccff';
+  return <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${color}`, color, fontWeight:'bold', letterSpacing:'0.1em' }}>{rarity}</span>;
+}
+
+// 人体星図（shugakuin形式 3x3グリッド）
+function JintaiLayout({ jintai, juniStars }) {
+  // shugakuin の 3x3 グリッドと同じ配置
+  // [伴星/右肩]   [頭]         [左肩(初年期)]
+  // [右手]        [胸(中心星)] [左手]
+  // [右足(中年期)] [腹]         [左足(晩年期)]
+  const cells = [
+    // row1
+    { key:'bansei',      label:'右肩 伴星',     col:1, row:1, star: jintai.bansei,       juniStar:null,                  special:'gold' },
+    { key:'head',        label:'頭 第四命星',   col:2, row:1, star: jintai.head,         juniStar:null,                  special:null },
+    { key:'leftShoulder',label:'左肩 初年期',   col:3, row:1, star: null,                juniStar:juniStars.leftShoulder,special:'juni' },
+    // row2
+    { key:'rightHand',   label:'右手 第一命星', col:1, row:2, star: jintai.rightHand,    juniStar:null,                  special:null },
+    { key:'chest',       label:'胸 中心星',     col:2, row:2, star: jintai.chest,        juniStar:null,                  special:'center' },
+    { key:'leftHand',    label:'左手 第三命星', col:3, row:2, star: jintai.leftHand,     juniStar:null,                  special:null },
+    // row3
+    { key:'rightFoot',   label:'右足 中年期',   col:1, row:3, star: null,                juniStar:juniStars.rightFoot,   special:'juni' },
+    { key:'belly',       label:'腹 第二命星',   col:2, row:3, star: jintai.belly,        juniStar:null,                  special:null },
+    { key:'leftFoot',    label:'左足 晩年期',   col:3, row:3, star: null,                juniStar:juniStars.leftFoot,    special:'juni' },
+  ];
+
+  return (
+    <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:6, maxWidth:420, margin:'0 auto' }}>
+      {cells.map(({ key, label, col, row, star, juniStar, special }) => {
+        const sk  = star ? SKILLS[star] : null;
+        const jd  = juniStar ? JUNI_DATA[juniStar] : null;
+        const isCenter = special === 'center';
+        const isGold   = special === 'gold';
+        const isJuni   = special === 'juni';
+        const bc = isCenter ? '#4af0ff60' : isGold ? '#ffd94a50' : isJuni ? '#7b5cff40' : C.border;
+        const bg = isCenter ? 'rgba(74,240,255,0.05)' : isGold ? 'rgba(255,217,74,0.04)' : isJuni ? 'rgba(123,92,255,0.04)' : 'rgba(255,255,255,0.01)';
+        return (
+          <div key={key} style={{ gridColumn:col, gridRow:row, border:`1px solid ${bc}`, background:bg, padding:'8px 5px', textAlign:'center', boxShadow:isCenter?'0 0 12px rgba(74,240,255,0.12)':'none', minHeight:90 }}>
+            <div style={{ fontSize:fs(8), color:C.dim, marginBottom:3, lineHeight:1.4 }}>{label}</div>
+            {sk && <>
+              <div style={{ fontSize:fs(20), marginBottom:2 }}>{sk.emoji}</div>
+              <div style={{ fontSize:fs(9), color:isCenter?C.accent:isGold?C.gold:C.text, lineHeight:1.3, marginBottom:2 }}>
+                {sk.skillName.replace(/【|】/g,'')}
+              </div>
+              <div style={{ fontSize:fs(8), color:C.dim }}>{star}</div>
+            </>}
+            {jd && <>
+              <div style={{ fontSize:fs(20), marginBottom:2 }}>{jd.emoji}</div>
+              <div style={{ fontSize:fs(9), color:'#7b5cff', lineHeight:1.3, marginBottom:2 }}>{juniStar}</div>
+              <div style={{ fontSize:fs(8), color:C.dim }}>{jd.type}</div>
+            </>}
+            {!sk && !jd && <div style={{ fontSize:fs(10), color:C.dim, marginTop:10 }}>―</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TCSCard({ tcs }) {
+  const d = TCS_DATA[tcs];
+  if (!d) return null;
+  return (
+    <div style={{ display:'flex', alignItems:'center', gap:12, padding:'10px 14px', border:`1px solid ${d.color}40`, background:`${d.color}08` }}>
+      <span style={{ fontSize:fs(22) }}>{d.emoji}</span>
+      <div>
+        <div style={{ fontSize:fs(13), color:d.color, letterSpacing:'0.1em', fontWeight:'bold', marginBottom:4 }}>{tcs}天中殺</div>
+        <div style={{ fontSize:fs(11), color:C.sub, lineHeight:1.7 }}>{d.tagline}</div>
+      </div>
+    </div>
+  );
+}
+
+function DaiunTimeline({ daiun, isJunko, ritsuun, ritsuunMonths, birthYear }) {
+  const currentAge = 2026 - birthYear;
+  return (
+    <div>
+      <div style={{ fontSize:fs(11), color:C.dim, marginBottom:10, letterSpacing:'0.15em', display:'flex', flexWrap:'wrap', gap:8, alignItems:'center' }}>
+        <span>{isJunko ? '順行' : '逆行'} ／ 立運 {ritsuun}歳{ritsuunMonths > 0 ? ritsuunMonths + 'ヶ月' : ''}〜</span>
+        <span style={{ fontSize:fs(9), color:'#5a5a6a', padding:'1px 6px', border:'1px solid #2a2a3e' }}>※節入り時刻により前後する場合あり</span>
+      </div>
+      <div style={{ display:'flex', gap:8, overflowX:'auto', paddingBottom:8 }}>
+        {daiun.map((d, i) => {
+          const nextAge = daiun[i+1] ? daiun[i+1].age : d.age + 10;
+          const isCurrent = currentAge >= d.age && currentAge < nextAge;
+          return (
+            <div key={i} style={{ minWidth:64, padding:'10px 6px', textAlign:'center', flexShrink:0, border:`1px solid ${isCurrent?C.accent:C.border2}`, background:isCurrent?'rgba(74,240,255,0.06)':'rgba(255,255,255,0.01)', boxShadow:isCurrent?'0 0 10px rgba(74,240,255,0.15)':'none' }}>
+              <div style={{ fontSize:fs(9), color:isCurrent?C.accent:C.dim, marginBottom:4 }}>{d.age}〜{nextAge-1}歳</div>
+              <div style={{ fontSize:fs(20), color:C.gold, lineHeight:1 }}>{KAN[d.k]}</div>
+              <div style={{ fontSize:fs(17), color:C.text, lineHeight:1.3 }}>{SHI[d.s]}</div>
+              {isCurrent && <div style={{ fontSize:fs(8), color:C.accent, marginTop:3 }}>▶ 現在</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SkillCard({ skill, isCombo, stackedData }) {
+  if (!skill) return null;
+  // 重なり昇格がある場合はそのレアリティ・効果を使用
+  const rarity = isCombo ? skill.rarity : (stackedData ? stackedData.rarity : 'SR');
+  const rc = RARITY_COLOR[rarity] || '#aaccff';
+  return (
+    <div style={{ border:`2px solid ${rc}35`, background:`linear-gradient(135deg,${rc}08,rgba(6,9,15,0.95))`, marginBottom:12, position:'relative', overflow:'hidden', boxShadow:isCombo?`0 0 20px ${RARITY_GLOW[rarity]}`:'none' }}>
+      <div style={{ position:'absolute', top:0, left:0, right:0, height:2, background:`linear-gradient(90deg,transparent,${rc},transparent)` }} />
+      <div style={{ padding:'12px 14px 10px', borderBottom:`1px solid ${rc}20`, display:'flex', alignItems:'center', gap:10 }}>
+        <div style={{ fontSize:fs(26), flexShrink:0 }}>{skill.emoji}</div>
+        <div style={{ flex:1 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:3, flexWrap:'wrap' }}>
+            <RarityBadge rarity={rarity} />
+            <span style={{ fontSize:fs(9), padding:'1px 6px', border:'1px solid rgba(255,255,255,0.1)', color:'#8899aa' }}>{skill.type}</span>
+            {isCombo && <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${rc}50`, color:rc, background:`${rc}10` }}>COMBO</span>}
+          </div>
+          <div style={{ fontSize:fs(14), color:rc, letterSpacing:'0.1em', textShadow:`0 0 12px ${rc}60` }}>
+            {stackedData ? stackedData.name : skill.skillName}
+          </div>
+        </div>
+      </div>
+      <div style={{ padding:'8px 14px', borderBottom:'1px solid rgba(255,255,255,0.04)', fontSize:fs(11), color:C.sub, fontStyle:'italic', letterSpacing:'0.12em', lineHeight:1.6 }}>
+        ❝ {stackedData ? stackedData.tagline : skill.tagline} ❞
+      </div>
+      <div style={{ padding:'10px 14px' }}>
+        <div style={{ marginBottom:8 }}>
+          <div style={{ fontSize:fs(9), color:rc, letterSpacing:'0.3em', marginBottom:3 }}>◆ スキル効果</div>
+          {stackedData && (
+            <div style={{ fontSize:fs(10), padding:'4px 8px', border:`1px solid ${rc}40`, background:`${rc}08`, color:rc, marginBottom:6, letterSpacing:'0.1em' }}>
+              {stackedData.badge} ×{stackedData.count} ── 効果{stackedData.boost}
+            </div>
+          )}
+          <div style={{ fontSize:fs(12), color:C.text, lineHeight:1.8 }}>{stackedData ? stackedData.effect : skill.effect}</div>
+        </div>
+        {!isCombo && <>
+          <div style={{ marginBottom:8 }}>
+            <div style={{ fontSize:fs(9), color:'#44ff88', letterSpacing:'0.3em', marginBottom:3 }}>◆ パッシブ効果</div>
+            <div style={{ fontSize:fs(12), color:C.sub, lineHeight:1.7 }}>{skill.passive}</div>
+          </div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
+            <div style={{ background:'rgba(74,240,255,0.04)', border:'1px solid rgba(74,240,255,0.1)', padding:'6px 10px' }}>
+              <div style={{ fontSize:fs(9), color:C.accent, letterSpacing:'0.2em', marginBottom:2 }}>発動コスト</div>
+              <div style={{ fontSize:fs(11), color:C.text }}>{skill.cost}</div>
+            </div>
+            <div style={{ background:'rgba(255,68,68,0.04)', border:'1px solid rgba(255,68,68,0.15)', padding:'6px 10px' }}>
+              <div style={{ fontSize:fs(9), color:'#ff6644', letterSpacing:'0.2em', marginBottom:2 }}>解除条件</div>
+              <div style={{ fontSize:fs(11), color:'#ffaa88' }}>{skill.warning}</div>
+            </div>
+          </div>
+        </>}
+        {isCombo && <>
+          <div style={{ marginTop:4, padding:'8px 12px', border:`1px solid ${rc}30`, background:`${rc}06`, fontSize:fs(12), color:rc, fontStyle:'italic', lineHeight:1.8 }}>{skill.lore}</div>
+          {skill.stars && (
+            <div style={{ marginTop:8, display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+              <span style={{ fontSize:fs(9), color:C.dim }}>必要星：</span>
+              {skill.stars.map(st => <span key={st} style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${rc}40`, color:rc, background:`${rc}0a` }}>{SKILLS[st]?SKILLS[st].skillName:st}</span>)}
+            </div>
+          )}
+        </>}
+      </div>
+    </div>
+  );
+}
+
+function ComboBanner({ combo }) {
+  return (
+    <div style={{ border:`2px solid ${combo.color}60`, background:`linear-gradient(135deg,${combo.color}10,rgba(6,9,15,0.95))`, padding:'14px 16px', marginBottom:8, boxShadow:`0 0 30px ${combo.color}25`, position:'relative', overflow:'hidden' }}>
+      <div style={{ position:'absolute', top:0, left:0, right:0, height:3, background:`linear-gradient(90deg,transparent,${combo.color},transparent)` }} />
+      <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+        <span style={{ fontSize:fs(28) }}>{combo.emoji}</span>
+        <div style={{ flex:1 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:4 }}>
+            <span style={{ fontSize:fs(10), padding:'2px 8px', border:`1px solid ${combo.color}`, color:combo.color, fontWeight:'bold', background:`${combo.color}15` }}>{combo.rarity}</span>
+            <span style={{ fontSize:fs(10), color:combo.color, letterSpacing:'0.2em' }}>COMBO ACTIVATED!</span>
+          </div>
+          <div style={{ fontSize:fs(15), color:combo.color, letterSpacing:'0.1em', textShadow:`0 0 12px ${combo.color}60` }}>{combo.name}</div>
+          <div style={{ fontSize:fs(11), color:C.sub, marginTop:3, fontStyle:'italic' }}>❝ {combo.tagline} ❞</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── メインアプリ ──────────────────────────────────────────
+
+// ── フォントスケールヘルパー（モジュールレベル） ────────────
+// 基準幅700pxに対してスケーリング、0.72〜1.15の範囲でクランプ
+let _fontScale = typeof window !== 'undefined'
+  ? Math.min(1.15, Math.max(0.72, window.innerWidth / 700))
+  : 1.0;
+const fs = (n) => Math.round(n * _fontScale * 10) / 10;
+
+function App() {
+  const [, forceUpdate] = useState(0);
+
+  useEffect(() => {
+    const handler = () => {
+      _fontScale = Math.min(1.15, Math.max(0.72, window.innerWidth / 700));
+      forceUpdate(n => n + 1);
+    };
+    window.addEventListener('resize', handler);
+    return () => window.removeEventListener('resize', handler);
+  }, []);
+
+  const [activeTab, setActiveTab]   = useState('diagnosis'); // 'diagnosis' | 'compat'
+  const [form, setForm]           = useState({ year:'', month:'', day:'', gender:'male' });
+  const [form2, setForm2]         = useState({ year:'', month:'', day:'', gender:'male' });
+  const [compat, setCompat]       = useState(null);
+  const [compatAI, setCompatAI]   = useState('');
+  const [compatLoading, setCompatLoading] = useState(false);
+  const [err, setErr]             = useState('');
+  const [loading, setLoading]     = useState(false);
+  const [result, setResult]       = useState(null);
+  const [prophecy, setProphecy]   = useState('');
+  const [done, setDone]           = useState(false);
+  const [barW, setBarW]           = useState({});
+  const [currentJuniAI, setCurrentJuniAI] = useState('');
+  const [questAdvice, setQuestAdvice]     = useState({ work:'', love:'', money:'' });
+  const [questLoading, setQuestLoading]   = useState({ work:false, love:false, money:false });
+  const [questTab, setQuestTab]           = useState('work');
+  const questInFlight = useRef(new Set()); // レース条件防止用
+  const questDoneRef  = useRef(new Set()); // 完了済み管理（staleクロージャ回避）
+  const [nenunAdvice, setNenunAdvice]     = useState('');
+  const [gekkunAdvice, setGekkunAdvice]   = useState('');
+
+  useEffect(() => {
+    if (!result) return;
+    setTimeout(() => {
+      const total = Object.values(result.els).reduce((a,b)=>a+b,0);
+      const w = {};
+      for (const [el,cnt] of Object.entries(result.els)) w[el] = Math.round(cnt/total*100);
+      setBarW(w);
+    }, 200);
+  }, [result]);
+
+  const sf  = (k, v) => setForm(f => ({...f, [k]:v}));
+  const sf2 = (k, v) => setForm2(f => ({...f, [k]:v}));
+
+  async function goCompat() {
+    const y1=parseInt(form.year),  m1=parseInt(form.month),  d1=parseInt(form.day);
+    const y2=parseInt(form2.year), m2=parseInt(form2.month), d2=parseInt(form2.day);
+    if (!y1||!m1||!d1||!y2||!m2||!d2) return;
+    setCompatLoading(true); setCompat(null); setCompatAI('');
+
+    const yp1=yearPillar(y1,m1,d1), mp1=monthPillar(y1,m1,d1), dp1=dayPillar(y1,m1,d1);
+    const yp2=yearPillar(y2,m2,d2), mp2=monthPillar(y2,m2,d2), dp2=dayPillar(y2,m2,d2);
+    const fiveStars1 = { head:getTenStar(dp1.k,yp1.k), belly:getTenStar(dp1.k,mp1.k),
+                         chest:getTenStar(dp1.k,getZokan(mp1.s,daysFromSetsu(y1,m1,d1))),
+                         leftHand:getTenStar(dp1.k,getZokan(yp1.s,daysFromSetsu(y1,m1,d1))),
+                         rightHand:getTenStar(dp1.k,getZokan(dp1.s,daysFromSetsu(y1,m1,d1))) };
+    const fiveStars2 = { head:getTenStar(dp2.k,yp2.k), belly:getTenStar(dp2.k,mp2.k),
+                         chest:getTenStar(dp2.k,getZokan(mp2.s,daysFromSetsu(y2,m2,d2))),
+                         leftHand:getTenStar(dp2.k,getZokan(yp2.s,daysFromSetsu(y2,m2,d2))),
+                         rightHand:getTenStar(dp2.k,getZokan(dp2.s,daysFromSetsu(y2,m2,d2))) };
+    const tcs1 = getTCS(pillarToIdx(dp1));
+    const tcs2 = getTCS(pillarToIdx(dp2));
+    const result = calcCompat(dp1,dp2,yp1,yp2,fiveStars1,fiveStars2,tcs1,tcs2);
+
+    const KAN=['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'];
+    const SHI=['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+    const EL=['木','木','火','火','土','土','金','金','水','水'];
+    const kd1=KAN_DATA[KAN[dp1.k]], kd2=KAN_DATA[KAN[dp2.k]];
+
+    setCompat({ result, dp1, dp2, yp1, yp2, fiveStars1, fiveStars2, tcs1, tcs2,
+                kd1, kd2, el1:EL[dp1.k], el2:EL[dp2.k],
+                name1:`${KAN[dp1.k]}${EL[dp1.k]}の転生者`, name2:`${KAN[dp2.k]}${EL[dp2.k]}の転生者` });
+
+    // AI神託
+    const prompt = `あなたは異世界の大賢者「アルカナ」です。2人の転生者の相性を語ってください。
+
+転生者A：${y1}年${m1}月${d1}日生 日干:${KAN[dp1.k]}(${EL[dp1.k]}) 天命職:${kd1.destiny} 中心星:${fiveStars1.chest} 天中殺:${tcs1}
+転生者B：${y2}年${m2}月${d2}日生 日干:${KAN[dp2.k]}(${EL[dp2.k]}) 天命職:${kd2.destiny} 中心星:${fiveStars2.chest} 天中殺:${tcs2}
+
+相性ランク：${result.rank}（${result.rankLabel}）
+五行関係：${result.elRelation}（${result.elType}）
+${result.hasDryKango ? '日干干合あり（魂レベルの引力）' : ''}
+${result.hasDayShigo ? '日支支合あり（日常の調和）' : ''}
+合体スキル：${result.fusionName}
+
+語り方：
+・「そなたたち」など大賢者口調で2人に語りかける
+・五行関係と相性タイプを物語として語る
+・合体スキル名を引用して2人の組み合わせの可能性を語る
+・良い点も課題も正直に告げる
+・350〜420字、神秘的でワクワクする文体で`;
+
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ model:'claude-sonnet-4-20250514', max_tokens:800,
+                               messages:[{role:'user',content:prompt}] })
+      });
+      const data = await res.json();
+      const text = data.content?.find(b=>b.type==='text')?.text || '神託を受信できませんでした。';
+      let buf='';
+      for (let i=0;i<text.length;i++) {
+        buf+=text[i];
+        if (i%4===0) { setCompatAI(buf); await new Promise(r=>setTimeout(r,13)); }
+      }
+      setCompatAI(text);
+    } catch(e) { setCompatAI('神託の受信に失敗しました。'); }
+    setCompatLoading(false);
+  }
+
+  // 年運・月運計算
+  function getNenun() {
+    const y = 2026;
+    return { k: ((y-4)%10+10)%10, s: ((y-4)%12+12)%12 };
+  }
+  function getGekkun() {
+    // 2026年3月 = 卯月（立春後の丁卯月）
+    return monthPillar(2026, 3, 23);
+  }
+
+  async function loadQuestAdvice(category, r) {
+    // Ref で二重実行を確実に防ぐ（state は非同期更新なので信頼できない）
+    if (questInFlight.current.has(category)) return;
+    if (questDoneRef.current.has(category)) return;
+    questInFlight.current.add(category);
+    setQuestLoading(prev => ({ ...prev, [category]: true }));
+    const categoryMap = { work:'仕事・キャリア', love:'恋愛・人間関係', money:'お金・財運' };
+    const catLabel = categoryMap[category];
+    const prompt = `あなたは異世界の大賢者「アルカナ」です。転生者に${catLabel}の攻略ルートを告げてください。
+
+転生者データ：
+日干：${r.kanChar}（${r.elName}行）天命職：${r.kanData.destiny}
+中心星：${r.jintai.chest} 天中殺：${r.tcs}
+現在のフェーズ：${r.currentJuniStar}
+五行バランス：${Object.entries(r.els).map(([k,v])=>`${k}:${v}`).join('、')}
+
+【${catLabel}の攻略ルート】として：
+・この人の命式から見た「${catLabel}」での強みと弱点
+・今すぐ取るべき行動（具体的に3つ）
+・やってはいけないこと（1つ）
+・${catLabel}における天命職「${r.kanData.destiny}」の活かし方
+
+語り方：
+・「そなた」口調の大賢者として
+・RPGのクエスト攻略チャートのような語り口
+・380〜440字、実用的でワクワクする内容で
+・最後に「攻略キーワード：〇〇」を1行で告げる`;
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ model:'claude-sonnet-4-20250514', max_tokens:900, messages:[{role:'user',content:prompt}] })
+      });
+      const data = await res.json();
+      const text = data.content?.find(b=>b.type==='text')?.text || '攻略情報を受信できませんでした。';
+      let buf='';
+      for (let i=0;i<text.length;i++) {
+        buf+=text[i];
+        if (i%4===0) { setQuestAdvice(prev=>({...prev,[category]:buf})); await new Promise(r=>setTimeout(r,13)); }
+      }
+      setQuestAdvice(prev=>({...prev,[category]:text}));
+    } catch(e) { setQuestAdvice(prev=>({...prev,[category]:'攻略情報の受信に失敗しました。'})); }
+    questDoneRef.current.add(category);
+    questInFlight.current.delete(category);
+    setQuestLoading(prev=>({...prev,[category]:false}));
+  }
+
+  async function loadTimeAdvice(r) {
+    const nenun = getNenun();
+    const gekkun = getGekkun();
+    const nenStr = `${KAN[nenun.k]}${SHI[nenun.s]}（${KAN_EL[nenun.k]}行）`;
+    const gekStr = `${KAN[gekkun.k]}${SHI[gekkun.s]}（${KAN_EL[gekkun.k]}行）`;
+    const prompt = `あなたは異世界の大賢者「アルカナ」です。転生者の2026年の年運と月運を告げてください。
+
+転生者：日干${r.kanChar}（${r.elName}）天命職：${r.kanData.destiny} 中心星：${r.jintai.chest}
+2026年運（年干支）：${nenStr}
+2026年3月運（月干支）：${gekStr}
+
+・年干支と転生者の命式の五行関係を読み解く
+・2026年の全体的な運気テーマ（1行）
+・今月の運気と具体的な行動指針
+・「今月の攻略フィールド：〇〇」を最後に告げる
+・大賢者口調、240〜280字で`;
+    try {
+      const [yRes, mRes] = await Promise.all([
+        fetch('https://api.anthropic.com/v1/messages', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ model:'claude-sonnet-4-20250514', max_tokens:600, messages:[{role:'user',content:prompt}] })
+        })
+      ]);
+      const data = await yRes.json();
+      const text = data.content?.find(b=>b.type==='text')?.text || '';
+      setNenunAdvice(text);
+    } catch(e) {}
+  }
+
+  async function go() {
+    const y = parseInt(form.year);
+    const m = parseInt(form.month);
+    const d = parseInt(form.day);
+    setErr('');
+    if (!y||y<1900||y>2025) { setErr('⚠ 生年は1900〜2025年で入力してください'); return; }
+    if (!m)                  { setErr('⚠ 生月を選択してください'); return; }
+    if (!d||d<1||d>31)       { setErr('⚠ 生日を正しく入力してください'); return; }
+
+    setLoading(true); setResult(null); setProphecy(''); setDone(false);
+    setQuestAdvice({ work:'', love:'', money:'' });
+    setQuestLoading({ work:false, love:false, money:false });
+    questInFlight.current.clear();
+    questDoneRef.current.clear();
+    setNenunAdvice(''); setGekkunAdvice('');
+
+    const yp         = yearPillar(y, m, d);
+    const mp         = monthPillar(y, m, d);
+    const dp         = dayPillar(y, m, d);
+    const els        = countEl([yp, mp, dp]);
+    const jintai     = calcJintai(yp, mp, dp, y, m, d);
+    const juniStars  = calcJuniStars(dp, yp, mp);
+    const dayIdx     = pillarToIdx(dp);
+    const tcs        = getTCS(dayIdx);
+    const daiun      = calcDaiun(yp, mp, form.gender, y, m, d);
+    const combos     = detectCombos(jintai);
+    const topCombo   = combos[0] || null;
+    const kanChar    = KAN[dp.k];
+    const kanData    = KAN_DATA[kanChar];
+    const elName     = KAN_EL[dp.k];
+    const elColor    = EL_S[elName].color;
+    const maxElCnt   = Math.max(...Object.values(els));
+    const aura       = ['木','火','土','金','水'].find(el => els[el] === maxElCnt) || elName;
+    const zeroEls    = ['木','火','土','金','水'].filter(el => els[el] === 0);
+    const fiveStar = { head: jintai.head, belly: jintai.belly, chest: jintai.chest, leftHand: jintai.leftHand, rightHand: jintai.rightHand };
+    const uniqueStars = [...new Set(Object.values(fiveStar).filter(Boolean))];
+
+    const fiveStarValues = [jintai.head, jintai.belly, jintai.chest, jintai.leftHand, jintai.rightHand];
+    const stackedSkills  = calcStackedSkills(fiveStarValues);
+    const banseiCombo = getBanseiCombo(jintai.bansei, jintai.chest, uniqueStars);
+
+    const currentPhase    = getCurrentPhase(y);
+    const currentJuniStar = juniStars[currentPhase];
+
+    setResult({ yp, mp, dp, els, jintai, juniStars, tcs, daiun, combos, topCombo, banseiCombo, stackedSkills, kanChar, kanData, elName, elColor, aura, zeroEls, uniqueStars, currentPhase, currentJuniStar, gender:form.gender, birthYear:y });
+
+    // 年運・月運を並行で取得
+    const resultForAI = { yp, mp, dp, els, jintai, juniStars, tcs, daiun, combos, topCombo, banseiCombo, stackedSkills, kanChar, kanData, elName, elColor, aura, zeroEls, uniqueStars, currentPhase, currentJuniStar, gender:form.gender, birthYear:y };
+    loadTimeAdvice(resultForAI);
+    // 攻略ルート3カテゴリを一括プリフェッチ（タブ切替を待たずに取得）
+    for (const cat of ['work', 'love', 'money']) {
+      loadQuestAdvice(cat, resultForAI);
+    }
+
+    const elSum     = Object.entries(els).map(([k,v])=>`${k}:${v}`).join('、');
+    const comboStr  = combos.length ? combos.map(c=>`${c.rarity}「${c.name}」`).join('、') : 'なし';
+    const auraStr   = aura !== elName ? `${elName}の魂に${aura}のオーラを纏う異色の組み合わせ` : `${aura}の純粋な体現者`;
+    const jintaiStr = `胸:${jintai.chest} 頭:${jintai.head} 腹:${jintai.belly} 右手:${jintai.rightHand} 左手:${jintai.leftHand} 伴星:${jintai.bansei}`;
+    const juniStr   = `初年:${juniStars.leftShoulder} 中年:${juniStars.rightFoot} 晩年:${juniStars.leftFoot}`;
+
+    const prompt = `あなたは異世界の大賢者「アルカナ」です。現代から転生した勇者の天命を語ってください。
+
+転生者：${y}年${m}月${d}日生 ${form.gender==='male'?'男性':'女性'}
+日干：${kanChar}（${elName}行・${KAN_YIN[dp.k]?'陰':'陽'}）
+基本職：${kanData.base} ／ 天命職：${kanData.destiny}
+纏うオーラ：${auraStr}
+人体星図：${jintaiStr}
+十二大従星：${juniStr}
+天中殺：${tcs}天中殺
+発動コンボ：${comboStr}
+五行：${elSum}
+
+語り方：
+・「そなた」など大賢者口調で直接語りかける
+・基本職から天命職への覚醒の物語として語る
+・纏うオーラの特性を「そなたが纏う気」として語る
+・中心星「${jintai.chest}」のスキル名を引用する
+・天中殺（${tcs}）を宿命的な特殊能力として語る
+・伴星「${jintai.bansei}」を「先祖からの贈り物スキル」として語る
+・コンボがあれば「天命の証」として強調する
+・最後に覚醒のための一言を告げる
+・500〜580字、改行適度、神秘的でワクワクする文体で`;
+
+    try {
+      const res  = await fetch('https://api.anthropic.com/v1/messages', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ model:'claude-sonnet-4-20250514', max_tokens:1100, messages:[{role:'user',content:prompt}] }),
+      });
+      const data = await res.json();
+      const text = (data.content && data.content.find(b=>b.type==='text'))
+        ? data.content.find(b=>b.type==='text').text
+        : '神託を受信できませんでした。';
+      let buf = '';
+      for (let i = 0; i < text.length; i++) {
+        buf += text[i];
+        if (i%4===0) { setProphecy(buf); await new Promise(r=>setTimeout(r,13)); }
+      }
+      setProphecy(text); setDone(true);
+
+      // 現在フェーズのAI一言を生成
+      const cPhase    = getCurrentPhase(y);
+      const cJuniStar = juniStars[cPhase];
+      const cJuniData = cJuniStar ? JUNI_DATA[cJuniStar] : null;
+      if (cJuniData) {
+        const aiHintPrompt = `あなたは異世界の大賢者「アルカナ」です。
+転生者の現在のフェーズは「${cJuniStar}（${cJuniData.skillName}）」です。
+日干：${kanChar}（${elName}）、天命職：${kanData.destiny}
+
+${cJuniData.aiHint}
+・大賢者として「そなた」口調で
+・60〜80字程度の短い一言
+・RPG世界観で神秘的に`;
+        const aiRes  = await fetch('https://api.anthropic.com/v1/messages', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ model:'claude-sonnet-4-20250514', max_tokens:150, messages:[{role:'user',content:aiHintPrompt}] }),
+        });
+        const aiData = await aiRes.json();
+        const aiText = (aiData.content && aiData.content.find(b=>b.type==='text'))
+          ? aiData.content.find(b=>b.type==='text').text : '';
+        setCurrentJuniAI(aiText);
+      }
+    } catch (e) {
+      setProphecy('⚠ 神託の受信に失敗しました。');
+    }
+    setLoading(false);
+  }
+
+  const inSt = { width:'100%', background:'rgba(74,240,255,0.03)', border:`1px solid ${C.border}`, color:C.text, fontFamily:'monospace', fontSize:fs(14), padding:'9px 11px', outline:'none', marginBottom:12 };
+  const lbSt = { fontSize:fs(10), color:C.dim, letterSpacing:'0.3em', marginBottom:6, display:'flex', alignItems:'center', gap:6 };
+  const dot  = <span style={{ color:C.purple, fontSize:fs(8) }}>◆</span>;
+
+  return (
+    <div style={{ background:C.bg, minHeight:'100vh', color:C.text, fontFamily:'monospace', padding:'0 0 60px' }}>
+      <div style={{ maxWidth:700, margin:'0 auto', padding:'0 14px' }}>
+
+        <div style={{ textAlign:'center', padding:'36px 0 20px' }}>
+          {/* 占いじゃないバッジ */}
+          <div style={{ display:'flex', justifyContent:'center', gap:8, marginBottom:16, flexWrap:'wrap' }}>
+            <span style={{ fontSize:fs(9), padding:'3px 10px', border:'1px solid rgba(74,240,255,0.4)', color:C.accent, letterSpacing:'0.2em', background:'rgba(74,240,255,0.04)' }}>占いではなく 自己理解ツール</span>
+            <span style={{ fontSize:fs(9), padding:'3px 10px', border:'1px solid rgba(255,217,74,0.4)', color:C.gold, letterSpacing:'0.2em', background:'rgba(255,217,74,0.04)' }}>MBTI級の本格分析</span>
+            <span style={{ fontSize:fs(9), padding:'3px 10px', border:'1px solid rgba(68,255,136,0.4)', color:'#44ff88', letterSpacing:'0.2em', background:'rgba(68,255,136,0.04)' }}>算命学 × ゲーム世界観</span>
+          </div>
+          {/* メインキャッチコピー */}
+          <div style={{ fontSize:'clamp(18px,4.5vw,26px)', color:C.gold, fontWeight:'bold', textShadow:'0 0 24px rgba(255,217,74,0.7)', lineHeight:1.6, marginBottom:6 }}>
+            迷ったら開く、あなたの異世界ステータス。
+          </div>
+          <div style={{ fontSize:'clamp(13px,3vw,17px)', color:C.accent, textShadow:'0 0 16px rgba(74,240,255,0.5)', lineHeight:1.6, marginBottom:14, letterSpacing:'0.05em' }}>
+            自分を知れば、攻略ルートが見える。
+          </div>
+          <div style={{ height:1, background:'linear-gradient(90deg,transparent,#2d5ca8,transparent)', margin:'0 0 12px' }} />
+          {/* タブ切替 */}
+          <div style={{ display:'flex', justifyContent:'center', gap:8, marginBottom:4 }}>
+            {[['diagnosis','⚔️ 天命診断'],['compat','💫 相性診断']].map(([tab,label])=>(
+              <button key={tab} onClick={()=>setActiveTab(tab)} style={{
+                padding:'6px 18px', fontFamily:'monospace', fontSize:fs(11),
+                letterSpacing:'0.2em', cursor:'pointer', transition:'all 0.2s',
+                border: activeTab===tab ? `1px solid ${C.accent}` : `1px solid ${C.border}`,
+                color: activeTab===tab ? C.accent : C.dim,
+                background: activeTab===tab ? 'rgba(74,240,255,0.08)' : 'transparent',
+              }}>{label}</button>
+            ))}
+          </div>
+          <div style={{ height:1, background:'linear-gradient(90deg,transparent,#2d5ca8,transparent)', margin:'8px 0 0' }} />
+        </div>
+
+        {activeTab === 'diagnosis' && (<><Win title="転生者登録フォーム ── 前世のデータを入力せよ">
+          {/* シチュエーション訴求 */}
+          <div style={{ marginBottom:16, padding:'10px 12px', border:'1px solid rgba(74,240,255,0.12)', background:'rgba(74,240,255,0.02)' }}>
+            <div style={{ fontSize:fs(9), color:C.dim, letterSpacing:'0.3em', marginBottom:8 }}>◆ こんなときに使ってください</div>
+            <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
+              {['仕事に迷ったとき','キャリアの壁にぶつかったとき','次の一手が見えないとき','自分の強みを再確認したいとき'].map(s=>(
+                <span key={s} style={{ fontSize:fs(10), padding:'3px 9px', border:`1px solid ${C.border}`, color:C.sub, background:'rgba(255,255,255,0.02)' }}>{s}</span>
+              ))}
+            </div>
+          </div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
+            <div>
+              <div style={lbSt}>{dot}生まれた年（西暦）</div>
+              <select style={inSt} value={form.year} onChange={e=>sf('year',e.target.value)}>
+                <option value="">年を選択</option>
+                {[...Array(2025-1900+1)].map((_,i)=>{const y=2025-i; return <option key={y} value={y}>{y}年</option>;})}
+              </select>
+            </div>
+            <div>
+              <div style={lbSt}>{dot}生まれた月</div>
+              <select style={inSt} value={form.month} onChange={e=>sf('month',e.target.value)}>
+                <option value="">月を選択</option>
+                {[...Array(12)].map((_,i)=><option key={i} value={i+1}>{i+1}月</option>)}
+              </select>
+            </div>
+          </div>
+          <div style={lbSt}>{dot}生まれた日</div>
+          <select style={inSt} value={form.day} onChange={e=>sf('day',e.target.value)}>
+            <option value="">日を選択</option>
+            {[...Array(31)].map((_,i)=><option key={i} value={i+1}>{i+1}日</option>)}
+          </select>
+          <div style={lbSt}>{dot}性別</div>
+          <select style={inSt} value={form.gender} onChange={e=>sf('gender',e.target.value)}>
+            <option value="male">男性</option>
+            <option value="female">女性</option>
+          </select>
+          <button
+            disabled={loading} onClick={go}
+            style={{ width:'100%', padding:'13px', background:'linear-gradient(90deg,rgba(74,240,255,0.07),rgba(123,92,255,0.1),rgba(74,240,255,0.07))', border:`1px solid #2d5ca8`, color:C.accent, fontFamily:'monospace', fontSize:fs(13), letterSpacing:'0.35em', cursor:loading?'not-allowed':'pointer', marginTop:4, opacity:loading?0.35:1 }}
+          >
+            {loading ? '▷ 解析中...' : '▷ 天命職を覚醒させる'}
+          </button>
+          {err && <div style={{ color:'#ff5544', fontSize:fs(11), padding:'6px 0', textAlign:'center' }}>{err}</div>}
+        </Win>
+
+        {result && (
+          <>
+            {result.combos.length > 0 && (
+              <div style={{ marginBottom:16 }}>
+                {result.combos.map(combo => <ComboBanner key={combo.id} combo={combo} />)}
+              </div>
+            )}
+
+            <Win title="STATUS ── 転生者ステータス">
+              <div style={{ display:'flex', alignItems:'center', gap:14, marginBottom:14, paddingBottom:14, borderBottom:`1px solid ${C.border2}` }}>
+                <div style={{ width:62, height:62, border:`1px solid ${result.elColor}60`, background:`${result.elColor}08`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:fs(28), flexShrink:0 }}>
+                  {result.kanData.emoji}
+                </div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:fs(15), color:C.gold, marginBottom:6 }}>転生者・{result.kanChar}{result.elName}の勇者</div>
+                  <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap', marginBottom:6 }}>
+                    <span style={{ fontSize:fs(10), color:C.dim }}>基本職</span>
+                    <span style={{ fontSize:fs(12), color:C.text, padding:'1px 8px', border:'1px solid rgba(170,204,255,0.25)', background:'rgba(170,204,255,0.06)' }}>{result.kanData.base}</span>
+                    <span style={{ fontSize:fs(10), color:C.dim }}>→</span>
+                    <span style={{ fontSize:fs(10), color:C.dim }}>天命職</span>
+                    <span style={{ fontSize:fs(12), color:result.elColor, padding:'1px 8px', border:`1px solid ${result.elColor}40`, background:`${result.elColor}0a` }}>{result.kanData.destiny}</span>
+                  </div>
+                  <div style={{ display:'flex', gap:5, flexWrap:'wrap' }}>
+                    <RarityBadge rarity={result.topCombo?result.topCombo.rarity:'SR'} />
+                    <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${result.elColor}40`, color:result.elColor, background:`${result.elColor}0a` }}>{result.elName}・{KAN_YIN[result.dp.k]?'陰':'陽'}</span>
+                    <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${EL_S[result.aura].border}`, color:EL_S[result.aura].color }}>
+                      {EL_S[result.aura].aura}{result.aura!==result.elName?'【異色】':'【純粋】'}
+                    </span>
+                    {result.combos.length>0 && <span style={{ fontSize:fs(9), padding:'1px 6px', border:'1px solid rgba(74,240,255,0.4)', color:C.accent }}>コンボ×{result.combos.length}</span>}
+                  </div>
+                </div>
+              </div>
+
+              <SecLabel>天中殺</SecLabel>
+              <TCSCard tcs={result.tcs} />
+
+              <SecLabel>天命職の本質</SecLabel>
+              <div style={{ fontSize:fs(11), color:'#7a8fa8', lineHeight:1.9, padding:'10px 14px', background:'rgba(255,255,255,0.02)', borderLeft:`2px solid ${result.elColor}50` }}>
+                <span style={{ color:result.elColor, fontSize:fs(12) }}>{result.kanData.destiny}</span>とは<br/>
+                {result.kanData.destinyDesc}
+              </div>
+            </Win>
+
+            {/* 命式（四柱）*/}
+            <Win title="命式 ── 四柱">
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>
+                {[
+                  { label:'年　柱', p:result.yp },
+                  { label:'月　柱', p:result.mp },
+                  { label:'日　柱', p:result.dp, isDay:true },
+                ].map((d, i) => (
+                  <div key={i} style={{ border:`1px solid ${d.isDay?'#2d5ca8':C.border2}`, padding:'10px 6px', textAlign:'center', background:d.isDay?'rgba(74,240,255,0.03)':'rgba(255,255,255,0.01)' }}>
+                    <div style={{ fontSize:fs(9), color:C.dim, letterSpacing:'0.2em', marginBottom:4 }}>{d.label}</div>
+                    <div style={{ fontSize:fs(24), color:C.gold, lineHeight:1 }}>{KAN[d.p.k]}</div>
+                    <div style={{ fontSize:fs(20), color:C.text, lineHeight:1.3 }}>{SHI[d.p.s]}</div>
+                    <div style={{ display:'flex', gap:3, justifyContent:'center', margin:'5px 0' }}>
+                      {[KAN_EL[d.p.k], SHI_EL[d.p.s]].map((el,j) => (
+                        <span key={j} style={{ fontSize:fs(9), padding:'1px 5px', border:`1px solid ${EL_S[el].border}`, color:EL_S[el].color, background:EL_S[el].bg }}>{el}</span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Win>
+
+            {/* 人体星図（3x3グリッド） */}
+            <Win title="人体星図 ── 十大主星 ＋ 十二大従星（朱学院式）">
+              <JintaiLayout jintai={result.jintai} juniStars={result.juniStars} />
+              <div style={{ marginTop:14, fontSize:fs(10), color:C.dim, lineHeight:1.8, padding:'8px 12px', background:'rgba(255,255,255,0.02)', border:`1px solid ${C.border2}` }}>
+                紫枠：十二大従星（人生の時期エネルギー）／ 金枠：伴星（ご先祖の贈り物）／ 青枠：中心星（本質）
+              </div>
+            </Win>
+
+            {/* 五行バランス */}
+            <Win title="五行属性バランス ＆ オーラ">
+              <div style={{ padding:'10px 14px', border:`1px solid ${EL_S[result.aura].border}`, background:EL_S[result.aura].bg, marginBottom:12 }}>
+                <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:6 }}>
+                  <span style={{ fontSize:fs(18) }}>✨</span>
+                  <div>
+                    <div style={{ fontSize:fs(12), color:EL_S[result.aura].color, letterSpacing:'0.2em' }}>{EL_S[result.aura].aura}</div>
+                    {result.aura !== result.elName && <div style={{ fontSize:fs(10), color:C.dim, marginTop:1 }}>{result.elName}の魂 × {result.aura}のオーラ ── 異色の組み合わせ</div>}
+                  </div>
+                </div>
+                <div style={{ fontSize:fs(11), color:C.sub }}>強み：{EL_S[result.aura].strong}</div>
+              </div>
+              <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:12 }}>
+                {['木','火','土','金','水'].map((el,i) => (
+                  <div key={el} style={{ display:'flex', alignItems:'center', gap:9 }}>
+                    <div style={{ width:28, textAlign:'right', color:EL_S[el].color, fontSize:fs(13), flexShrink:0 }}>{el}</div>
+                    <div style={{ flex:1, height:11, background:'rgba(255,255,255,0.04)', border:`1px solid ${C.border2}`, overflow:'hidden' }}>
+                      <div style={{ height:'100%', width:`${barW[el]||0}%`, background:EL_S[el].color, transition:`width 0.9s ease ${i*0.1}s` }} />
+                    </div>
+                    <div style={{ width:20, color:EL_S[el].color, fontSize:fs(12), flexShrink:0 }}>{result.els[el]}</div>
+                  </div>
+                ))}
+              </div>
+              {result.zeroEls.length > 0 && (
+                <div style={{ padding:'10px 14px', border:'1px solid rgba(255,100,68,0.3)', background:'rgba(255,100,68,0.05)' }}>
+                  <div style={{ fontSize:fs(9), color:'#ff6644', letterSpacing:'0.3em', marginBottom:6 }}>◆ 弱点（{result.zeroEls.join('・')}がゼロ）</div>
+                  {result.zeroEls.map(el => (
+                    <div key={el} style={{ fontSize:fs(11), color:C.sub, lineHeight:1.8 }}>
+                      <span style={{ color:EL_S[el].color }}>{el}：</span>{EL_S[el].zero}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Win>
+
+            {/* 大運 */}
+            <Win title="大運タイムライン ── 10年ごとの運気の波">
+              <DaiunTimeline {...result.daiun} birthYear={result.birthYear} />
+            </Win>
+
+
+            {/* 伴星セクション */}
+            <Win title="伴星 ── ご先祖様からの贈り物スキル">
+              {/* 先天スキルカード */}
+              {result.jintai.bansei && SKILLS[result.jintai.bansei] && (
+                <div style={{ border:'2px solid #ffd94a50', background:'linear-gradient(135deg,rgba(255,217,74,0.06),rgba(6,9,15,0.95))', marginBottom:14, position:'relative', overflow:'hidden' }}>
+                  <div style={{ position:'absolute', top:0, left:0, right:0, height:2, background:'linear-gradient(90deg,transparent,#ffd94a,transparent)' }} />
+                  <div style={{ padding:'12px 14px 10px', borderBottom:'1px solid rgba(255,217,74,0.2)', display:'flex', alignItems:'center', gap:10 }}>
+                    <div style={{ fontSize:fs(26), flexShrink:0 }}>{SKILLS[result.jintai.bansei].emoji}</div>
+                    <div style={{ flex:1 }}>
+                      <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:3, flexWrap:'wrap' }}>
+                        <span style={{ fontSize:fs(9), padding:'1px 6px', border:'1px solid #ffd94a', color:'#ffd94a', fontWeight:'bold' }}>SSR</span>
+                        <span style={{ fontSize:fs(9), padding:'1px 6px', border:'1px solid rgba(255,217,74,0.3)', color:C.dim }}>先天スキル</span>
+                        <span style={{ fontSize:fs(9), padding:'1px 6px', border:'1px solid rgba(255,217,74,0.3)', color:'#ffd94a', background:'rgba(255,217,74,0.06)' }}>祖霊より授かりしもの</span>
+                      </div>
+                      <div style={{ fontSize:fs(14), color:'#ffd94a', letterSpacing:'0.1em', textShadow:'0 0 12px rgba(255,217,74,0.6)' }}>{SKILLS[result.jintai.bansei].skillName}</div>
+                      <div style={{ fontSize:fs(10), color:C.dim, marginTop:2 }}>{result.jintai.bansei}</div>
+                    </div>
+                  </div>
+                  <div style={{ padding:'8px 14px', borderBottom:'1px solid rgba(255,255,255,0.04)', fontSize:fs(11), color:C.sub, fontStyle:'italic', letterSpacing:'0.12em', lineHeight:1.6 }}>
+                    ❝ {SKILLS[result.jintai.bansei].tagline} ❞
+                  </div>
+                  <div style={{ padding:'10px 14px' }}>
+                    <div style={{ fontSize:fs(9), color:'#ffd94a', letterSpacing:'0.3em', marginBottom:4 }}>◆ 先天効果（努力なしで発動）</div>
+                    <div style={{ fontSize:fs(12), color:C.text, lineHeight:1.8, marginBottom:10 }}>{SKILLS[result.jintai.bansei].effect}</div>
+                    <div style={{ padding:'8px 12px', border:'1px solid rgba(255,217,74,0.2)', background:'rgba(255,217,74,0.04)', fontSize:fs(11), color:'#ffd94a', lineHeight:1.7 }}>
+                      💡 この才能はそなたが意識せずとも自然に発揮される。生まれながらの贈り物として受け取れ。
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 伴星コンボ */}
+              {result.banseiCombo && (
+                <div style={{ border:`2px solid ${result.banseiCombo.color}50`, background:`linear-gradient(135deg,${result.banseiCombo.color}08,rgba(6,9,15,0.95))`, position:'relative', overflow:'hidden', boxShadow:`0 0 20px ${result.banseiCombo.color}20` }}>
+                  <div style={{ position:'absolute', top:0, left:0, right:0, height:2, background:`linear-gradient(90deg,transparent,${result.banseiCombo.color},transparent)` }} />
+                  <div style={{ padding:'12px 14px 10px', borderBottom:`1px solid ${result.banseiCombo.color}20`, display:'flex', alignItems:'center', gap:10 }}>
+                    <span style={{ fontSize:fs(26) }}>{result.banseiCombo.emoji}</span>
+                    <div style={{ flex:1 }}>
+                      <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:3, flexWrap:'wrap' }}>
+                        <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${result.banseiCombo.color}`, color:result.banseiCombo.color, fontWeight:'bold' }}>{result.banseiCombo.rarity}</span>
+                        <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${result.banseiCombo.color}50`, color:result.banseiCombo.color, background:`${result.banseiCombo.color}10` }}>祖霊覚醒</span>
+                      </div>
+                      <div style={{ fontSize:fs(14), color:result.banseiCombo.color, letterSpacing:'0.1em', textShadow:`0 0 12px ${result.banseiCombo.color}60` }}>{result.banseiCombo.name}</div>
+                    </div>
+                  </div>
+                  <div style={{ padding:'8px 14px', borderBottom:'1px solid rgba(255,255,255,0.04)', fontSize:fs(11), color:C.sub, fontStyle:'italic', lineHeight:1.6 }}>
+                    ❝ {result.banseiCombo.tagline} ❞
+                  </div>
+                  <div style={{ padding:'10px 14px' }}>
+                    <div style={{ fontSize:fs(9), color:result.banseiCombo.color, letterSpacing:'0.3em', marginBottom:4 }}>◆ 祖霊効果</div>
+                    <div style={{ fontSize:fs(12), color:C.text, lineHeight:1.8, marginBottom:8 }}>{result.banseiCombo.effect}</div>
+                    {/* 中心星との関係バフ */}
+                    <div style={{ padding:'8px 12px', border:`1px solid ${result.banseiCombo.color}30`, background:`${result.banseiCombo.color}06`, marginBottom:8 }}>
+                      <div style={{ fontSize:fs(9), color:result.banseiCombo.color, letterSpacing:'0.2em', marginBottom:4 }}>
+                        {result.jintai.bansei === result.jintai.chest ? '⚡ 純粋覚醒' : '✨ 異血の恩寵'}
+                      </div>
+                      <div style={{ fontSize:fs(11), color:C.sub, lineHeight:1.7 }}>
+                        {result.jintai.bansei === result.jintai.chest
+                          ? `伴星【${result.jintai.bansei}】と中心星【${result.jintai.chest}】が完全一致。先祖の意志とそなたの本質が一本の線で繋がっている。迷いなく我が道を突き進め。`
+                          : `伴星【${result.jintai.bansei}】が中心星【${result.jintai.chest}】を補完している。先祖の才能がそなたの弱点を埋め、想像を超えた力を引き出す。`
+                        }
+                      </div>
+                    </div>
+                    <div style={{ fontSize:fs(12), color:result.banseiCombo.color, fontStyle:'italic', padding:'6px 10px', borderLeft:`2px solid ${result.banseiCombo.color}60` }}>
+                      {result.banseiCombo.lore}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </Win>
+
+            {result.combos.length > 0 && (
+              <Win title="COMBO SKILLS ── 発動コンボスキル">
+                {result.combos.map(combo => <SkillCard key={combo.id} skill={combo} isCombo={true} />)}
+              </Win>
+            )}
+
+
+
+            <Win title="十大主星スキル ── 解放された基本スキル">
+              <div style={{ fontSize:fs(11), color:C.dim, letterSpacing:'0.2em', marginBottom:14, padding:'6px 10px', border:`1px solid ${C.border}`, background:'rgba(74,240,255,0.02)' }}>
+                ▶ {result.uniqueStars.length}種のスキルを解放（頭・腹・胸・左手・右手）
+                {result.stackedSkills && result.stackedSkills.length > 0 && (
+                  <span style={{ marginLeft:8, color:'#ff6644' }}>｜{result.stackedSkills.length}件の共鳴昇格あり</span>
+                )}
+              </div>
+              {result.uniqueStars.map(star => {
+                const stacked = result.stackedSkills && result.stackedSkills.find(s => s.star === star);
+                return <SkillCard key={star} skill={SKILLS[star]} isCombo={false} stackedData={stacked || null} />;
+              })}
+            </Win>
+
+            <Win title="十二大従星 ── 時限解放スキル（人生の時期バフ）">
+              <div style={{ fontSize:fs(11), color:C.dim, letterSpacing:'0.2em', marginBottom:14, padding:'6px 10px', border:'1px solid #7b5cff40', background:'rgba(123,92,255,0.04)' }}>
+                ▶ 各時期に自動発動する時限スキル。現在のフェーズがハイライトされています
+              </div>
+              {[
+                { key:'leftShoulder', star: result.juniStars.leftShoulder, period:'初年期', age:'〜29歳' },
+                { key:'rightFoot',    star: result.juniStars.rightFoot,    period:'中年期', age:'30〜59歳' },
+                { key:'leftFoot',     star: result.juniStars.leftFoot,     period:'晩年期', age:'60歳〜' },
+              ].map(({ key, star, period, age }) => {
+                const d = star ? JUNI_DATA[star] : null;
+                if (!d) return null;
+                const isCurrent = result.currentPhase === key;
+                const rc = d.color || '#7b5cff';
+                return (
+                  <div key={key} style={{ border: isCurrent ? `2px solid ${rc}90` : `1px solid ${rc}25`, background: isCurrent ? `linear-gradient(135deg,${rc}12,rgba(6,9,15,0.95))` : `linear-gradient(135deg,${rc}03,rgba(6,9,15,0.98))`, marginBottom:12, position:'relative', overflow:'hidden', opacity: isCurrent ? 1 : 0.5, boxShadow: isCurrent ? `0 0 20px ${rc}25` : 'none' }}>
+                    <div style={{ position:'absolute', top:0, left:0, right:0, height: isCurrent ? 3 : 1, background:`linear-gradient(90deg,transparent,${rc},transparent)` }} />
+                    {isCurrent && (
+                      <div style={{ background:`${rc}18`, borderBottom:`1px solid ${rc}30`, padding:'5px 14px', display:'flex', alignItems:'center', justifyContent:'center', gap:8 }}>
+                        <span style={{ fontSize:fs(9), color:rc, letterSpacing:'0.35em' }}>✦ 現在のフェーズ（2026年時点）✦</span>
+                      </div>
+                    )}
+                    <div style={{ padding:'12px 14px 10px', borderBottom:`1px solid ${rc}20`, display:'flex', alignItems:'center', gap:10 }}>
+                      <div style={{ fontSize:fs(26), flexShrink:0 }}>{d.emoji}</div>
+                      <div style={{ flex:1 }}>
+                        <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:3, flexWrap:'wrap' }}>
+                          <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${rc}`, color:rc, fontWeight:'bold' }}>{d.rarity}</span>
+                          <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${rc}40`, color:rc, background:`${rc}10` }}>時限スキル</span>
+                          <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${rc}30`, color:C.dim }}>{period}（{age}）</span>
+                        </div>
+                        <div style={{ fontSize:fs(13), color:rc, letterSpacing:'0.1em', textShadow: isCurrent ? `0 0 12px ${rc}80` : 'none' }}>{d.skillName}</div>
+                        <div style={{ fontSize:fs(9), color:C.dim, marginTop:2 }}>{star}</div>
+                      </div>
+                    </div>
+                    <div style={{ padding:'8px 14px', borderBottom:'1px solid rgba(255,255,255,0.04)', fontSize:fs(11), color:C.sub, fontStyle:'italic', letterSpacing:'0.12em', lineHeight:1.6 }}>
+                      ❝ {d.tagline} ❞
+                    </div>
+                    <div style={{ padding:'10px 14px' }}>
+                      <div style={{ marginBottom:8 }}>
+                        <div style={{ fontSize:fs(9), color:rc, letterSpacing:'0.3em', marginBottom:3 }}>◆ 時限スキル効果</div>
+                        <div style={{ fontSize:fs(12), color:C.text, lineHeight:1.8 }}>{d.effect}</div>
+                      </div>
+                      <div style={{ padding:'6px 10px', border:`1px solid ${rc}20`, background:`${rc}05`, marginBottom: isCurrent ? 8 : 0 }}>
+                        <div style={{ fontSize:fs(9), color:'#44ff88', letterSpacing:'0.3em', marginBottom:2 }}>◆ パッシブ</div>
+                        <div style={{ fontSize:fs(11), color:C.sub, lineHeight:1.7 }}>{d.passive}</div>
+                      </div>
+                      {isCurrent && (
+                        <>
+                          <div style={{ padding:'8px 12px', border:`1px solid ${rc}30`, background:`${rc}08`, marginTop:8 }}>
+                            <div style={{ fontSize:fs(9), color:rc, letterSpacing:'0.3em', marginBottom:4 }}>◆ 今やるべきこと</div>
+                            <div style={{ fontSize:fs(12), color:C.text, lineHeight:1.9 }}>{d.advice}</div>
+                          </div>
+
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </Win>
+
+          </>
+        )}
+
+        </>)}
+
+        {/* ── 相性診断タブ ─────────────────────────────── */}
+        {activeTab === 'compat' && (
+          <>
+            <Win title="相性診断フォーム ── 2人の転生者のデータを入力せよ">
+              {/* 転生者A */}
+              <div style={{ fontSize:fs(10), color:C.accent, letterSpacing:'0.3em', marginBottom:8, display:'flex', alignItems:'center', gap:6 }}>
+                <span style={{ color:C.gold }}>◆</span> 転生者A（自分）
+              </div>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr 1fr', gap:8, marginBottom:12 }}>
+                <select style={inSt} value={form.year} onChange={e=>sf('year',e.target.value)}>
+                  <option value="">年</option>
+                  {[...Array(2025-1900+1)].map((_,i)=>{const y=2025-i; return <option key={y} value={y}>{y}</option>;})}
+                </select>
+                <select style={inSt} value={form.month} onChange={e=>sf('month',e.target.value)}>
+                  <option value="">月</option>
+                  {[...Array(12)].map((_,i)=><option key={i} value={i+1}>{i+1}月</option>)}
+                </select>
+                <select style={inSt} value={form.day} onChange={e=>sf('day',e.target.value)}>
+                  <option value="">日</option>
+                  {[...Array(31)].map((_,i)=><option key={i} value={i+1}>{i+1}日</option>)}
+                </select>
+                <select style={inSt} value={form.gender} onChange={e=>sf('gender',e.target.value)}>
+                  <option value="male">男性</option><option value="female">女性</option>
+                </select>
+              </div>
+              {/* 転生者B */}
+              <div style={{ fontSize:fs(10), color:'#ff88cc', letterSpacing:'0.3em', marginBottom:8, display:'flex', alignItems:'center', gap:6 }}>
+                <span style={{ color:'#ff88cc' }}>◆</span> 転生者B（相手）
+              </div>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr 1fr', gap:8, marginBottom:12 }}>
+                <select style={inSt} value={form2.year} onChange={e=>sf2('year',e.target.value)}>
+                  <option value="">年</option>
+                  {[...Array(2025-1900+1)].map((_,i)=>{const y=2025-i; return <option key={y} value={y}>{y}</option>;})}
+                </select>
+                <select style={inSt} value={form2.month} onChange={e=>sf2('month',e.target.value)}>
+                  <option value="">月</option>
+                  {[...Array(12)].map((_,i)=><option key={i} value={i+1}>{i+1}月</option>)}
+                </select>
+                <select style={inSt} value={form2.day} onChange={e=>sf2('day',e.target.value)}>
+                  <option value="">日</option>
+                  {[...Array(31)].map((_,i)=><option key={i} value={i+1}>{i+1}日</option>)}
+                </select>
+                <select style={inSt} value={form2.gender} onChange={e=>sf2('gender',e.target.value)}>
+                  <option value="male">男性</option><option value="female">女性</option>
+                </select>
+              </div>
+              <button onClick={goCompat} disabled={compatLoading} style={{ width:'100%', padding:'13px', background:'linear-gradient(90deg,rgba(255,136,204,0.07),rgba(123,92,255,0.1),rgba(255,136,204,0.07))', border:'1px solid #7b3a6e', color:'#ff88cc', fontFamily:'monospace', fontSize:fs(13), letterSpacing:'0.35em', cursor:compatLoading?'not-allowed':'pointer', opacity:compatLoading?0.35:1 }}>
+                {compatLoading ? '▷ 解析中...' : '▷ 相性を鑑定する'}
+              </button>
+            </Win>
+
+            {compat && (() => {
+              const { result, dp1, dp2, kd1, kd2, el1, el2, tcs1, tcs2, fiveStars1, fiveStars2 } = compat;
+              const KAN=['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'];
+              const SHI=['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+              return (<>
+                {/* 相性スコアバナー */}
+                <div style={{ border:`2px solid ${result.rankColor}60`, background:`linear-gradient(135deg,${result.rankColor}10,rgba(6,9,15,0.95))`, padding:'18px 16px', marginBottom:16, position:'relative', overflow:'hidden', boxShadow:`0 0 30px ${result.rankColor}20` }}>
+                  <div style={{ position:'absolute', top:0, left:0, right:0, height:3, background:`linear-gradient(90deg,transparent,${result.rankColor},transparent)` }} />
+                  <div style={{ textAlign:'center', marginBottom:10 }}>
+                    <div style={{ fontSize:fs(9), color:result.rankColor, letterSpacing:'0.4em', marginBottom:4 }}>COMPATIBILITY RANK</div>
+                    <div style={{ fontSize:fs(48), color:result.rankColor, fontWeight:'bold', lineHeight:1, textShadow:`0 0 20px ${result.rankColor}80` }}>{result.rank}</div>
+                    <div style={{ fontSize:fs(13), color:result.rankColor, letterSpacing:'0.2em', marginTop:4 }}>{result.rankLabel}</div>
+                  </div>
+                  {/* スコアバー */}
+                  <div style={{ margin:'8px 0' }}>
+                    <div style={{ fontSize:fs(9), color:C.dim, textAlign:'right', marginBottom:3 }}>{result.total} / 100</div>
+                    <div style={{ height:8, background:'rgba(255,255,255,0.05)', border:`1px solid ${C.border}`, overflow:'hidden' }}>
+                      <div style={{ height:'100%', width:`${result.total}%`, background:`linear-gradient(90deg,${result.rankColor}80,${result.rankColor})`, transition:'width 1s ease' }} />
+                    </div>
+                  </div>
+                  {/* 2人のプロフィール */}
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr auto 1fr', gap:8, alignItems:'center', marginTop:10 }}>
+                    <div style={{ textAlign:'center', padding:'8px', border:`1px solid ${C.border}`, background:'rgba(255,255,255,0.02)' }}>
+                      <div style={{ fontSize:fs(18) }}>{kd1.emoji}</div>
+                      <div style={{ fontSize:fs(10), color:C.accent }}>{KAN[dp1.k]}{el1}の転生者</div>
+                      <div style={{ fontSize:fs(9), color:C.dim }}>{kd1.destiny}</div>
+                      <div style={{ fontSize:fs(9), color:C.dim }}>{tcs1}天中殺</div>
+                    </div>
+                    <div style={{ textAlign:'center', fontSize:fs(18) }}>💫</div>
+                    <div style={{ textAlign:'center', padding:'8px', border:'1px solid #7b3a6e', background:'rgba(255,136,204,0.03)' }}>
+                      <div style={{ fontSize:fs(18) }}>{kd2.emoji}</div>
+                      <div style={{ fontSize:fs(10), color:'#ff88cc' }}>{KAN[dp2.k]}{el2}の転生者</div>
+                      <div style={{ fontSize:fs(9), color:C.dim }}>{kd2.destiny}</div>
+                      <div style={{ fontSize:fs(9), color:C.dim }}>{tcs2}天中殺</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 合体スキル */}
+                <Win title="FUSION SKILL ── 合体スキル">
+                  <div style={{ border:`2px solid ${result.rankColor}50`, background:`linear-gradient(135deg,${result.rankColor}08,rgba(6,9,15,0.95))`, padding:'16px', position:'relative', overflow:'hidden', boxShadow:`0 0 20px ${result.rankColor}15` }}>
+                    <div style={{ position:'absolute', top:0, left:0, right:0, height:2, background:`linear-gradient(90deg,transparent,${result.rankColor},transparent)` }} />
+                    <div style={{ textAlign:'center', marginBottom:8 }}>
+                      <div style={{ fontSize:fs(22), color:result.rankColor, letterSpacing:'0.1em', textShadow:`0 0 14px ${result.rankColor}60` }}>{result.fusionName}</div>
+                    </div>
+                    <div style={{ fontSize:fs(11), color:C.sub, fontStyle:'italic', textAlign:'center', marginBottom:10 }}>
+                      ❝ {result.elDesc} ❞
+                    </div>
+                    <div style={{ display:'flex', justifyContent:'center', flexWrap:'wrap', gap:6 }}>
+                      {result.hasDryKango && <span style={{ fontSize:fs(9), padding:'2px 8px', border:'1px solid #ffd94a', color:'#ffd94a', background:'rgba(255,217,74,0.06)' }}>✦ 日干干合</span>}
+                      {result.hasYearKango && <span style={{ fontSize:fs(9), padding:'2px 8px', border:'1px solid #ffd94a60', color:'#ffd94a', background:'rgba(255,217,74,0.04)' }}>年干干合</span>}
+                      {result.hasDayShigo && <span style={{ fontSize:fs(9), padding:'2px 8px', border:`1px solid ${result.rankColor}`, color:result.rankColor, background:`${result.rankColor}08` }}>✦ 日支支合</span>}
+                      {result.hasYearShigo && <span style={{ fontSize:fs(9), padding:'2px 8px', border:`1px solid ${result.rankColor}60`, color:result.rankColor }}>年支支合</span>}
+                    </div>
+                  </div>
+                </Win>
+
+                {/* 詳細分析 */}
+                <Win title="ANALYSIS ── 相性の詳細分析">
+                  {[
+                    { label:'五行相性', score:result.elScore, max:90, color:'#44ff88', title:result.elType, desc:result.elDesc },
+                    { label:'中心星の相性', score:result.starScore, max:20, color:'#cc44ff', title:'スキル相乗効果', desc:result.starDesc },
+                    result.kangoDesc && { label:'干合', score:result.kangoScore, max:20, color:'#ffd94a', title:'運命的な引力', desc:result.kangoDesc },
+                    result.shigoDesc && { label:'支合', score:result.shigoScore, max:15, color:'#4af0ff', title:'日常の調和', desc:result.shigoDesc },
+                    { label:'天中殺の相性', score:result.tcsScore, max:10, color:'#ff6644', title:tcs1===tcs2?'同一天中殺':'異なる天中殺', desc:result.tcsDesc },
+                  ].filter(Boolean).map((item, i) => (
+                    <div key={i} style={{ marginBottom:14, padding:'10px 12px', border:`1px solid ${item.color}25`, background:`${item.color}04` }}>
+                      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:5 }}>
+                        <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+                          <span style={{ fontSize:fs(9), padding:'1px 6px', border:`1px solid ${item.color}`, color:item.color }}>{item.label}</span>
+                          <span style={{ fontSize:fs(10), color:item.color }}>{item.title}</span>
+                        </div>
+                        <span style={{ fontSize:fs(10), color:item.color }}>{item.score}/{item.max}</span>
+                      </div>
+                      <div style={{ height:5, background:'rgba(255,255,255,0.04)', marginBottom:6, overflow:'hidden' }}>
+                        <div style={{ height:'100%', width:`${Math.round(item.score/item.max*100)}%`, background:item.color }} />
+                      </div>
+                      <div style={{ fontSize:fs(11), color:C.sub, lineHeight:1.7 }}>{item.desc}</div>
+                    </div>
+                  ))}
+                </Win>
+
+              </>);
+            })()}
+          </>
+        )}
+
+        <div style={{ textAlign:'center', fontSize:fs(10), color:'rgba(90,122,154,0.3)', letterSpacing:'0.3em', marginTop:36 }}>
+          ＊ 計算方式：朱学院式算命学に準拠 ＊
+        </div>
+      </div>
+    </div>
+  );
+}
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
